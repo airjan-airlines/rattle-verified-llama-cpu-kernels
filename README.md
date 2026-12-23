@@ -2,7 +2,7 @@
 
 [llama.cpp](https://github.com/ggml-org/llama.cpp) runs language models on ordinary computers. Most of that work happens in a few
 small functions called kernels: dot products, softmax, rotary position embeddings and so on. They use rounded numbers, so their
-results are always slightly off. Usually, people test that the error is small enough.
+results are often slightly off. Normally, people test that the error is small enough.
 
 This project proves it instead. It rewrites the scalar kernels used by a Llama model in the Q4_K_M format in
 [Rattle](https://github.com/anthropics/rattle), a Rust-like language from Anthropic in which code carries machine-checked proofs.
