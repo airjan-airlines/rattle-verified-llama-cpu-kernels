@@ -1,8 +1,24 @@
 # llama.cpp's CPU kernels, verified in Rattle
 
-The numerical kernels of a Llama Q4_K_M forward pass, rewritten from llama.cpp's scalar C in
-[Rattle](https://github.com/anthropics/rattle) and formally verified. Each kernel's contract says how far its result can be from
-the exact mathematical answer, and Rattle's checker accepts the proof.
+[llama.cpp](https://github.com/ggml-org/llama.cpp) runs language models on ordinary computers. Most of that work happens in a few
+small functions called kernels: dot products, softmax, rotary position embeddings and so on. They use rounded numbers, so their
+results are always slightly off. Usually, people test that the error is small enough.
+
+This project proves it instead. It rewrites the scalar kernels used by a Llama model in the Q4_K_M format in
+[Rattle](https://github.com/anthropics/rattle), a Rust-like language from Anthropic in which code carries machine-checked proofs.
+
+## What it's about
+
+Each kernel here has three parts:
+
+1. **Code** (`src/`): the kernel, rewritten from llama.cpp's scalar C.
+2. **A contract** (`specs/`): what the result must be, stated against exact math. For example, each softmax output must be within a
+   given distance of the true softmax.
+3. **A proof** (`proofs/`): that the code meets the contract for every input it allows, not only for the inputs that were tested.
+
+Rattle's checker accepts all 12 proofs. The Rattle code is then fuzzed against llama.cpp's own C, to check that it does the same job.
+
+The long-term goal is a small engine that runs a real model of about 1B parameters on proven kernels. That engine doesn't exist yet.
 
 ## Kernels
 
@@ -71,3 +87,7 @@ Claude agents wrote the kernels, specs and proofs. Rattle's checker verified the
 
 `oracle/generated.inc`, `kernels/*/fuzz/` and `experiments/rope_effect/ops.patch` contain code from
 [llama.cpp](https://github.com/ggml-org/llama.cpp), under the MIT license in [`LICENSES/llama.cpp-MIT.txt`](LICENSES/llama.cpp-MIT.txt).
+
+## License
+
+MIT, in [`LICENSE`](LICENSE). Code from llama.cpp keeps its own notice, as above.
