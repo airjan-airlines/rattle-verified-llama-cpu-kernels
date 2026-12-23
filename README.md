@@ -1,4 +1,6 @@
-# llama.cpp's CPU kernels, verified in Rattle
+# llama.cpp's CPU kernels, rewritten in Rattle and formally verified
+
+**What is verified is the Rattle rewrites, not llama.cpp's own C code.**
 
 [llama.cpp](https://github.com/ggml-org/llama.cpp) runs language models on ordinary computers. Most of that work happens in a few
 small functions called kernels: dot products, softmax, rotary position embeddings and so on. They use rounded numbers, so their
@@ -27,19 +29,21 @@ The long-term goal is a small engine that runs a real model of about 1B paramete
 | [`f16_to_f32`](kernels/f16_to_f32) | Exact, for all 65,536 halves |
 | [`dequantize_q6_k`](kernels/dequantize_q6_k) | Exact |
 | [`dequantize_q4_k`](kernels/dequantize_q4_k) | The f32 nearest to the exact value |
-| [`elementwise`](kernels/elementwise): add, mul, scale | The f32 nearest to the exact value |
-| [`quantize_q8_k`](kernels/quantize_q8_k) | Each element is within 0.50004 of a quantization step (blocks below 3.7e-37 become 0) |
+| [`elementwise`](kernels/elementwise): add, mul, scale | The f32 nearest to the exact value, or an infinity if that is too large for an f32 |
+| [`quantize_q8_k`](kernels/quantize_q8_k) | Each element is within 0.50004 of a quantization step (blocks whose largest element is at most 3.7e-37 become 0) |
 | [`vec_dot_q4_k`](kernels/vec_dot_q4_k), [`vec_dot_q6_k`](kernels/vec_dot_q6_k) | Integer sums exact. Float rounding is about 1.2e-6 of the terms' total size, at n = 4096 |
-| [`mul_row`](kernels/mul_row): raw GGUF row and f32 activations to one dot product | Within a stated bound: the 8-bit activations' loss, plus rounding |
-| [`rope`](kernels/rope) | sin/cos table within 6.0e-8 for angles up to 131,072. Rotation within 1.8e-7 of \|x0\| + \|x1\| |
-| [`rms_norm`](kernels/rms_norm) | Relative error at most 2.7e-7 at n = 4096 with llama.cpp's own steps, 6.0e-8 with f64 steps |
-| [`softmax`](kernels/softmax) | Relative error at most 2.4e-7 at n = 4096, and results in [0, 1] |
-| [`silu`](kernels/silu): SiLU, SwiGLU | Relative error at most 6.0e-8 and 1.2e-7 |
+| [`mul_row`](kernels/mul_row): raw GGUF row and f32 activations to one dot product | Within a stated bound: the 8-bit activations' loss (up to 0.4% of a block's largest one, each), plus rounding. The rounding alone is bounded separately, and more tightly |
+| [`rope`](kernels/rope) | sin/cos table within 6.0e-8 for angles up to 131,072. Rotation within 1.8e-7 · (\|x0\| + \|x1\|) + 2^-148 |
+| [`rms_norm`](kernels/rms_norm) | Within 2.7e-7 of the exact value's size at n = 4096 with llama.cpp's own steps, 6.0e-8 with f64 steps, plus 2^-149 |
+| [`softmax`](kernels/softmax) | Within 2.4e-7 of the exact value's size at n = 4096, plus 2^-148, and in [0, 1]. With a mask and a scale, "exact" means the softmax of the scores after they are rounded to f32 |
+| [`silu`](kernels/silu): SiLU, SwiGLU | SiLU: within 6.0e-8 of the exact value's size, plus 2^-149. SwiGLU: within 1.2e-7 of it, plus 2^-149 · (\|gate\| + 1), unless the result overflows to an infinity |
 
-These are summaries. Some bounds also have a tiny absolute term, and most kernels have preconditions, such as finite inputs. Each
+These are summaries, with numbers rounded up. The absolute terms such as 2^-149 (1.4e-45) matter only for results near the smallest floats, except in SwiGLU,
+where a huge gate makes its term large. Most kernels have preconditions, such as finite inputs. Each
 kernel's README states the full contract and why a real model meets it.
 
-Every kernel is also proved to terminate, without a panic, an overflow or an index out of bounds.
+Every kernel is also proved to terminate, without a panic, an integer overflow or an index out of bounds. Float results can overflow to an infinity where a
+kernel's contract says so.
 
 ## What this doesn't show
 
@@ -58,6 +62,8 @@ A proof is only as good as its spec, so each kernel also has:
 - **Fuzzing** of the same source text that is proved, against llama.cpp's scalar code and exact or higher-precision arithmetic.
   Some kernels round differently from llama.cpp on purpose, and are then tested against their bounds.
 - **Mutants**: broken versions that the spec should refuse. In SwiGLU they exposed two holes in the spec, since fixed.
+- **A separate review** of all the contracts, in [`docs/SPEC_AUDIT.md`](docs/SPEC_AUDIT.md). It found a hole in `mul_row`'s contract, which allowed a wrong sign where
+  terms cancel inside a block, and several claims in this README that were too strong. These are fixed since.
 - **Proved evidence** that the spec refuses wrong outputs, and that realistic inputs meet the preconditions.
 
 ## Does RoPE drift matter?
