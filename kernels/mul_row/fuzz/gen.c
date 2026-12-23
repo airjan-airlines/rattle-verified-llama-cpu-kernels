@@ -1,6 +1,7 @@
 // gen SEED CASES IN WANT: rows of weights as bytes and rows of f32s, with llama.cpp's scalar answer to each:
 // quantize_row_q8_K_ref, then ggml_vec_dot_q{4,6}_K_q8_K_generic. A case: the format (4 or 6), the number of blocks,
 // the bytes, the floats. All halves are finite and each |x| is at most 2^70, as the contracts demand.
+// Upstream's quants follow each answer.
 // Built with -DNDEBUG, as a Release build is, or upstream's assert stops at tiny blocks.
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,13 @@ static void floats(const float*w,float*x){
     case 14: x[i]=w[i]<0?-cut(scale):cut(scale); break; }                                           // no cancelling
   if(kind>=4&&kind<=6) x[rnd()%256]=cut(rnd()%2?scale:-scale);
 }
+// All but the first pair cancel in the block, by docs/SPEC_AUDIT.md, at a random scale. The answer is tiny beside its terms.
+static void cancel(int f,uint8_t*b,float*x){
+  uint16_t d=(uint16_t)((1+rnd()%28)<<10); float t=ldexpf(1,(int)(rnd()%80)-47); memset(b,0,f==4?144:210);
+  if(f==4){ put(b,d); memset(b+4,255,4); b[4]=193; memset(b+12,15,4); memset(b+16,255,128); memset(b+16,241,32); }
+  else { memset(b,1,16); memset(b+128,255,64); memset(b+128,254,16); memset(b+192,64,16); b[192]=1; put(b+208,d); }
+  for(int i=0;i<256;i++) x[i]=(i==0?-126:i%2?127:-127)*t;
+}
 int main(int c,char**v){
   s=strtoull(v[1],0,10)*0x9E3779B97F4A7C15ull|1; int cases=atoi(v[2]); FILE*in=fopen(v[3],"wb"),*want=fopen(v[4],"wb"); (void)c;
   for(int r=0;r<cases;r++){
@@ -47,9 +55,10 @@ int main(int c,char**v){
     for(uint32_t b=0;b<nb;b++) weights(f,w+b*size);
     if(f==4) dequantize_row_q4_K((void*)w,e,n); else dequantize_row_q6_K((void*)w,e,n);
     for(uint32_t b=0;b<nb;b++) floats(e+256*b,x+256*b);
+    if(r%12>=10) for(uint32_t b=0;b<nb;b++) cancel(f,w+b*size,x+256*b);
     if(r%7==5&&nb>1) for(int i=0;i<n-256;i++) x[i]=0;          // only the last block counts
     float o=0; quantize_row_q8_K_ref(x,y,n);
     if(f==4) ggml_vec_dot_q4_K_q8_K_generic(n,&o,0,w,0,y,0,1); else ggml_vec_dot_q6_K_q8_K_generic(n,&o,0,w,0,y,0,1);
-    fwrite(&f,4,1,in); fwrite(&nb,4,1,in); fwrite(w,size,nb,in); fwrite(x,4,n,in); fwrite(&o,4,1,want);
+    fwrite(&f,4,1,in); fwrite(&nb,4,1,in); fwrite(w,size,nb,in); fwrite(x,4,n,in); fwrite(&o,4,1,want); fwrite(y,sizeof*y,nb,want);
     free(w); free(x); free(e); free(y); }
   return fclose(in)|fclose(want); }

@@ -114,6 +114,12 @@ mod _ (w : List ℕ) where
   abbrev pub IsNearQuantized4 : List BlockQ8K → Float → Type 0
   IsNearQuantized4 = IsNearDecoded 4 Dot4.tiny weight4 mass4
 
+  -- The sharpest: `blocks` hold exactly the row's weights, and the result is within the dot kernel's own bound for them and y.
+  -- That bound is relative to each block's sums after their terms cancel, where the ones above add up sizes before that.
+  abbrev pub IsSharp4 : List BlockQ4K → List BlockQ8K → Float → Type 0
+  IsSharp4 blocks y r =
+      (length w ≡ 144 *ℕ length blocks) × (length y ≡ length blocks) × AllHold4 blocks × Dot4.IsDot blocks y r
+
   -- The contract of `dot_q4_k`
   abbrev pub IsDot4 : List Float → Float → Type 0
   IsDot4 = IsNearDot 4 Dot4.tiny weight4 mass4
@@ -137,6 +143,10 @@ mod _ (w : List ℕ) where
 
   abbrev pub IsNearQuantized6 : List BlockQ8K → Float → Type 0
   IsNearQuantized6 = IsNearDecoded 3 Dot6.tiny weight6 mass6
+
+  abbrev pub IsSharp6 : List BlockQ6K → List BlockQ8K → Float → Type 0
+  IsSharp6 blocks y r =
+      (length w ≡ 210 *ℕ length blocks) × (length y ≡ length blocks) × AllHold6 blocks × Dot6.IsDot blocks y r
 
   -- The contract of `dot_q6_k`
   abbrev pub IsDot6 : List Float → Float → Type 0

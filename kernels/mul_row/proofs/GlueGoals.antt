@@ -7,10 +7,12 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.mul_row.crate.needs use
     dot_q4_k-returns-clause-near-goal,
     dot_q4_k-returns-clause-near_quantized-goal,
+    dot_q4_k-returns-clause-sharp-goal,
     dot_q4_k-vec_dot_q4-requires-clause-activations-goal,
     dot_q4_k-vec_dot_q4-requires-clause-weights-goal,
     dot_q6_k-returns-clause-near-goal,
     dot_q6_k-returns-clause-near_quantized-goal,
+    dot_q6_k-returns-clause-sharp-goal,
     dot_q6_k-vec_dot_q6-requires-clause-activations-goal,
     dot_q6_k-vec_dot_q6-requires-clause-weights-goal,
     load_block_q4-loop-i-preserved-goal,
@@ -34,16 +36,17 @@ from Rattle.mul_row.crate.proofs.Glue4 use mass_nonneg, of_bytes, weights_fit
 use Rattle.mul_row.crate.proofs.Glue6 as G6
 from Rattle.mul_row.crate.proofs.Inputs use fits_1, fits_2, fits_3, same_bytes4, same_bytes6, sized_replicate, sized_set
 from Rattle.mul_row.crate.proofs.Q8.Loops use write
-from Rattle.mul_row.specs use Holds4, Holds6, IsNearQuantized4, IsNearQuantized6, mass4, mass6, weight4, weight6
+from Rattle.mul_row.specs use Holds4, Holds6, IsNearQuantized4, IsNearQuantized6, IsSharp4, IsSharp6, mass4, mass6, weight4, weight6
 use Rattle.mul_row.specs.Dot4 as D4
 use Rattle.mul_row.specs.Dot6 as D6
 use Rattle.mul_row.specs.Format4 as F4
 use Rattle.mul_row.specs.Format6 as F6
 from Rattle.mul_row.specs.Quantize use AreQuantized, At
-from Rattle.mul_row.types use BlockQ4K, BlockQ6K
+from Rattle.mul_row.types use BlockQ4K, BlockQ6K, BlockQ8K
 from RattleIntegers.Integer use difference, pos
 from native.Bool use ltb
 from std.Bool use false, true
+from std.List use List
 from std.Logic use inl, inr
 from native.List use get_or, length, length-set, set
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -119,6 +122,18 @@ dot_q4_k-returns-clause-near known =
       (of_bytes known.args.w.now known.borrow-load_row_q4.new ys known.load_row_q4.ensures.hold
         (omega only (known.requires.scratch, known.borrow-load_row_q4.length, known.borrow-quantize_row.length))
         known.vec_dot_q4.result (λ b y at. (fit b y at).1) known.vec_dot_q4.ensures.value)
+
+pub dot_q4_k-returns-clause-sharp {𝓁} : dot_q4_k-returns-clause-sharp-goal {𝓁}
+dot_q4_k-returns-clause-sharp known =
+    let xs = known.borrow-load_row_q4.new in
+    let ys = known.borrow-quantize_row.new in
+    let r = known.vec_dot_q4.result in
+    (λ (done : IsSharp4 known.args.w.now xs ys r).
+        subst (λ (z : List BlockQ4K × List BlockQ8K). IsSharp4 known.args.w.now z.0 z.1 r)
+          (λ i. (sym known.end-weights i, sym known.end-quants i)) done)
+      (omega only (known.requires.bytes, known.borrow-load_row_q4.length),
+        omega only (known.requires.scratch, known.borrow-load_row_q4.length, known.borrow-quantize_row.length),
+        known.load_row_q4.ensures.hold, known.vec_dot_q4.ensures.value)
 
 -- ---- q6_K
 
@@ -204,6 +219,18 @@ dot_q6_k-returns-clause-near known =
       (G6.of_bytes known.args.w.now known.borrow-load_row_q6.new ys known.load_row_q6.ensures.hold
         (omega only (known.requires.scratch, known.borrow-load_row_q6.length, known.borrow-quantize_row.length))
         known.vec_dot_q6.result known.vec_dot_q6.ensures.value)
+
+pub dot_q6_k-returns-clause-sharp {𝓁} : dot_q6_k-returns-clause-sharp-goal {𝓁}
+dot_q6_k-returns-clause-sharp known =
+    let xs = known.borrow-load_row_q6.new in
+    let ys = known.borrow-quantize_row.new in
+    let r = known.vec_dot_q6.result in
+    (λ (done : IsSharp6 known.args.w.now xs ys r).
+        subst (λ (z : List BlockQ6K × List BlockQ8K). IsSharp6 known.args.w.now z.0 z.1 r)
+          (λ i. (sym known.end-weights i, sym known.end-quants i)) done)
+      (omega only (known.requires.bytes, known.borrow-load_row_q6.length),
+        omega only (known.requires.scratch, known.borrow-load_row_q6.length, known.borrow-quantize_row.length),
+        known.load_row_q6.ensures.hold, known.vec_dot_q6.ensures.value)
 
 -- ---- main
 

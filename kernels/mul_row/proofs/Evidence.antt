@@ -1,14 +1,15 @@
 -- What the contracts say at real sizes, that their preconditions can be met, and what they refuse. No goal rests on this.
 use Prim.Native.Nat as N
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌^◌
-from Rattle.mul_row.crate.proofs.D4.Dots use total-ext, total-scale
+from Rattle.mul_row.crate.proofs.D4.Dots use left, left_is, total-ext, total-scale
+use Rattle.mul_row.crate.proofs.D6.Dots as D6D
 from Rattle.mul_row.crate.proofs.Glue use gamma_nonneg, peak_nonneg, slip_nonneg, total-abs, total-minus, total-mono, total-plus
 use Rattle.mul_row.crate.proofs.Glue4 as G4
 from Rattle.mul_row.crate.proofs.Half use value_bound
 from Rattle.mul_row.crate.proofs.Inputs use Fits, same_bytes4, same_bytes6, sized_replicate
 from Rattle.mul_row.crate.proofs.Q8.Math use down, nonneg, of_eq, size-mul, up
 from Rattle.mul_row.specs use
-    IsDot4, IsDot6, IsNearDot, IsSized, dot, float_at, largest, mass4, mass6, peak, quantization, rounding, slip,
+    IsDot4, IsDot6, IsNearDot, IsNearQuantized4, IsNearQuantized6, IsSized, decoded, dot, float_at, largest, mass4, mass6, peak, quantization, rounding, slip,
     weight4, weight6
 from Rattle.mul_row.specs.Dot4 use gamma, total
 use Rattle.mul_row.specs.Dot4 as D4
@@ -16,11 +17,12 @@ use Rattle.mul_row.specs.Dot6 as D6
 use Rattle.mul_row.specs.Format4 as F4
 use Rattle.mul_row.specs.Format6 as F6
 from Rattle.mul_row.specs.Half use exponent, value
+from Rattle.mul_row.types use BlockQ4K, BlockQ6K, BlockQ8K
 from RattleFloats.Proofs.Fractions use //_le_iff
 from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
 from RattleFloats.Value use IsFinite, val
 from RattleIeee.Float use Float, fin, inf, nan
-from RattleIntegers.Integer use pos
+from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.Bool use all_below, leb, ltb, of_all_below
 from native.List use get_elem?, get_or, get_or-replicate, length, length-append, length-replicate, replicate
 from native.Rat use max
@@ -472,3 +474,162 @@ refuses_skipped_block6 m r few is =
 -- Finite activations of at most 65504, the largest that a half or most models hold, meet the condition on x.
 pub ordinary_allowed : (x : List Float) → ((i : ℕ) (v : Float) → get_elem? x i ≡ some v → IsFinite v × abs (val v) ≤ nat 65504) → IsSized x
 ordinary_allowed x h i v at = ((h i v at).0, ≤_trans _ _ _ (h i v at).1 (nat_mono 65504 (2 ^ 70) omega))
+
+-- ---- The first stage refuses far smaller errors than `near` does, since it has no loss from the 8 bits.
+-- The quants are those of 256 activations of -127: the scale is 1 and each quant is -127.
+
+pub deep : List BlockQ8K
+deep = [ record { d = fin false 1 (pos 0); qs = replicate 256 (negsuc 126); bsums = replicate 16 (negsuc 2031) } ]
+
+deep_at : (i : ℕ) → N.◌<◌ i 256 → decoded deep i ≡ neg (nat 127)
+unfolding deep
+deep_at i few =
+    let first : i N./ 256 ≡ 0 = omega in
+    (λ t. let b = get_or deep (first t) (record { d = fin false 0 (pos 0); qs = List.[]; bsums = List.[] }) in
+      val b.d * D4.rational (get_or b.qs (i % 256) (pos 0)))
+    ∙ (λ t. val_one t * D4.rational (get_or-replicate (negsuc 126) (pos 0) 256 (let it : N.◌<◌ (i % 256) 256 = omega in it) t))
+    ∙ ring (reify atom) unfold alike in tt
+
+deep_size : abs (neg (nat 127)) ≡ nat 127
+deep_size = Ord.abs-neg ℚ_algebra (nat 127) ∙ Ord.abs_of_nonneg ℚ_algebra (nat 127) (//_nonneg 127 1)
+
+deep_dot : (f : ℕ → ℚ) (D : ℚ) → total f 256 ≡ D → total (λ i. f i * decoded deep i) 256 ≡ neg (nat 127) * D
+deep_dot f D d =
+    total-ext (λ i. f i * decoded deep i) (λ i. neg (nat 127) * f i) 256 (λ i few. ap (λ z. f i * z) (deep_at i few) ∙ QL.mul_comm _ _)
+    ∙ total-scale (neg (nat 127)) f 256 ∙ ap (λ z. neg (nat 127) * z) d
+
+deep_mass : (f : ℕ → ℚ) (M : ℚ) → total f 256 ≡ M → total (λ i. f i * abs (decoded deep i)) 256 ≡ nat 127 * M
+deep_mass f M m =
+    total-ext (λ i. f i * abs (decoded deep i)) (λ i. nat 127 * f i) 256
+      (λ i few. ap (λ z. f i * abs z) (deep_at i few) ∙ ap (λ z. f i * z) deep_size ∙ QL.mul_comm _ _)
+    ∙ total-scale (nat 127) f 256 ∙ ap (λ z. nat 127 * z) m
+
+-- The exact answer is -127 * 209664 = -26627328. One that is 256 off, or 1 part in 100,000, is refused.
+pub refuses_slightly_off4 : (r : Float) → val r ≡ neg (nat 26627584) → ¬ IsNearQuantized4 full4 deep r
+unfolding deep
+refuses_slightly_off4 r is (_, near) =
+    false_order (lin
+      (subst (λ (z : ℚ × ℚ × ℚ). abs (z.0 - z.1) ≤ gamma 5 * z.2 + D4.tiny 1)
+          {x = (val r, total (λ i. weight4 full4 i * decoded deep i) 256, total (λ i. mass4 full4 i * abs (decoded deep i)) 256)}
+          {y = (neg (nat 26627584), neg (nat 127) * (nat 1 * nat 241920 - nat 2 * nat 16128), nat 127 * (nat 1 * nat 241920 + nat 2 * nat 16128))}
+          (λ i. (is i, deep_dot (weight4 full4) _ full4_sums.0 i, deep_mass (mass4 full4) _ full4_sums.1 i)) near
+        & down (neg (nat 26627584) - neg (nat 127) * (nat 1 * nat 241920 - nat 2 * nat 16128)))
+      (reify atom) unfold follows in tt)
+
+-- The exact answer is -127 * 1007872 = -127999744. One that is 256 off, or 2 parts in 1,000,000, is refused.
+pub refuses_slightly_off6 : (r : Float) → val r ≡ neg (nat 128000000) → ¬ IsNearQuantized6 full6 deep r
+unfolding deep
+refuses_slightly_off6 r is (_, near) =
+    false_order (lin
+      (subst (λ (z : ℚ × ℚ × ℚ). abs (z.0 - z.1) ≤ gamma 4 * z.2 + D6.tiny 1)
+          {x = (val r, total (λ i. weight6 full6 i * decoded deep i) 256, total (λ i. mass6 full6 i * abs (decoded deep i)) 256)}
+          {y = (neg (nat 128000000), neg (nat 127) * nat 1007872, nat 127 * nat 1007872)}
+          (λ i. (is i, deep_dot (weight6 full6) _ full6_sums.0 i, deep_mass (mass6 full6) _ full6_sums.1 i)) near
+        & down (neg (nat 128000000) - neg (nat 127) * nat 1007872))
+      (reify atom) unfold follows in tt)
+
+-- ---- Only `sharp` keeps the sign where terms cancel inside a block. (The case is from docs/SPEC_AUDIT.md.)
+-- The activations are 126, then -127 and 127 in turn, over -128. The weights are 1/1024 for the first group and 945/1024
+-- (q6_K: 1024/1024) for the others. All pairs cancel but the first, and the exact dot product is 2^-17.
+-- `near` and `near_quantized` have room for -2^-17 there.
+
+pairs : ℕ → List ℤ
+pairs zero = []
+pairs (suc n) = pos 127 ∷ negsuc 126 ∷ pairs n
+
+pub turns : BlockQ8K
+turns = record { d = fin true 1 (negsuc 6); qs = pos 126 ∷ negsuc 126 ∷ pairs 127; bsums = negsuc 0 ∷ replicate 15 (pos 0) }
+
+pub cancel4 : BlockQ4K
+cancel4 = record {
+    scales = 193 ∷ 255 ∷ 255 ∷ 255 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ replicate 4 15;
+    qs = replicate 32 241 ++ replicate 96 255;
+    d = fin false 1 (negsuc 9);
+    dmin = fin false 0 (pos 0) }
+
+pub cancel6 : BlockQ6K
+cancel6 = record {
+    ql = replicate 16 1 ++ replicate 112 0;
+    qh = replicate 16 254 ++ replicate 48 255;
+    scales = pos 1 ∷ replicate 15 (pos 64);
+    d = fin false 1 (negsuc 9) }
+
+small_d : val (fin false 1 (negsuc 9)) ≡ 1 // (2 ^ 10)
+unfolding val
+small_d = refl
+
+turns_d : val (fin true 1 (negsuc 6)) ≡ neg (1 // (2 ^ 7))
+unfolding val
+turns_d = refl
+
+cancel4_sum : D4.quants_sum cancel4.scales cancel4.qs turns.qs ≡ negsuc 0
+unfolding cancel4 turns pairs replicate
+cancel4_sum = refl
+
+cancel6_sum : D6.quants_sum cancel6.scales cancel6.ql cancel6.qh turns.qs ≡ negsuc 0
+unfolding cancel6 turns pairs replicate
+cancel6_sum = refl
+
+abbrev left_over : ℚ
+left_over = 1 // (2 ^ 17)
+
+left_over_is : 1 // (2 ^ 10) * neg (1 // (2 ^ 7)) * neg (nat 1) ≡ left_over
+left_over_is = ring (reify atom) unfold alike in tt
+
+left_over_size : abs left_over ≡ left_over
+left_over_size = Ord.abs_of_nonneg ℚ_algebra left_over (//_nonneg 1 (2 ^ 17))
+
+kept4 : val cancel4.d * val turns.d * D4.rational (D4.quants_sum cancel4.scales cancel4.qs turns.qs) ≡ left_over
+unfolding cancel4 turns
+kept4 = (λ i. small_d i * turns_d i * D4.rational (cancel4_sum i)) ∙ left_over_is
+
+kept6 : val cancel6.d * val turns.d * D6.rational (D6.quants_sum cancel6.scales cancel6.ql cancel6.qh turns.qs) ≡ left_over
+unfolding cancel6 turns
+kept6 = (λ i. small_d i * turns_d i * D6.rational (cancel6_sum i)) ∙ left_over_is
+
+no_min : val cancel4.dmin ≡ 𝟘
+unfolding cancel4
+no_min = val_zero
+
+dot4_is : D4.dot [ cancel4 ] [ turns ] ≡ left_over
+dot4_is =
+    (λ i. (total-ext (λ i. D4.weight cancel4 i * D4.activation turns i) (λ i. (val cancel4.d * val turns.d) * left cancel4 turns i) 256
+        (λ j _. (λ t. (val cancel4.d * (nat (D4.scale cancel4.scales (j N./ 32)) * nat (D4.quant cancel4.qs j)) - no_min t * nat (D4.min_of cancel4.scales (j N./ 32))) * D4.activation turns j)
+          ∙ ring (reify atom) unfold alike in tt)
+      ∙ total-scale (val cancel4.d * val turns.d) (left cancel4 turns) 256
+      ∙ ap (λ z. val cancel4.d * val turns.d * z) (sym (left_is cancel4 turns)) ∙ kept4) i + 𝟘)
+    ∙ ring (reify atom) unfold alike in tt
+
+size4_is : D4.size [ cancel4 ] [ turns ] ≡ left_over
+size4_is =
+    (λ i. abs (kept4 i) + abs (no_min i * val turns.d * D4.rational (D4.mins_sum cancel4.scales turns.bsums)) + 𝟘)
+    ∙ (λ i. left_over_size i + abs (nothing (val turns.d) (D4.rational (D4.mins_sum cancel4.scales turns.bsums)) i) + 𝟘)
+    ∙ (λ i. left_over + Ord.abs_of_nonneg ℚ_algebra 𝟘 (Ord.≤_refl ℚ_algebra 𝟘) i + 𝟘)
+    ∙ ring (reify atom) unfold alike in tt
+  where
+    nothing : (a b : ℚ) → 𝟘 * a * b ≡ 𝟘
+    nothing a b = ring (reify atom) unfold alike in tt
+
+dot6_is : D6.dot [ cancel6 ] [ turns ] ≡ left_over
+dot6_is = (λ i. (D6D.block_dot_is cancel6 turns ∙ kept6) i + 𝟘) ∙ ring (reify atom) unfold alike in tt
+
+size6_is : D6.size [ cancel6 ] [ turns ] ≡ left_over
+size6_is = (λ i. (ap abs kept6 ∙ left_over_size) i + 𝟘) ∙ ring (reify atom) unfold alike in tt
+
+pub refuses_wrong_sign4 : (r : Float) → val r ≡ neg left_over → ¬ D4.IsDot [ cancel4 ] [ turns ] r
+refuses_wrong_sign4 r is (_, near) =
+    false_order (lin
+      (subst (λ (z : ℚ × ℚ × ℚ). abs (z.0 - z.1) ≤ gamma 5 * z.2 + D4.tiny 1)
+          {x = (val r, D4.dot [ cancel4 ] [ turns ], D4.size [ cancel4 ] [ turns ])} {y = (neg left_over, left_over, left_over)}
+          (λ i. (is i, dot4_is i, size4_is i)) near
+        & down (neg left_over - left_over))
+      (reify atom) unfold follows in tt)
+
+pub refuses_wrong_sign6 : (r : Float) → val r ≡ neg left_over → ¬ D6.IsDot [ cancel6 ] [ turns ] r
+refuses_wrong_sign6 r is (_, near) =
+    false_order (lin
+      (subst (λ (z : ℚ × ℚ × ℚ). abs (z.0 - z.1) ≤ gamma 4 * z.2 + D6.tiny 1)
+          {x = (val r, D6.dot [ cancel6 ] [ turns ], D6.size [ cancel6 ] [ turns ])} {y = (neg left_over, left_over, left_over)}
+          (λ i. (is i, dot6_is i, size6_is i)) near
+        & down (neg left_over - left_over))
+      (reify atom) unfold follows in tt)

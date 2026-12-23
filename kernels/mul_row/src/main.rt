@@ -396,6 +396,7 @@ pub fn dot_q4_k(w: &[u8], x: &[f32], weights: &mut [BlockQ4K], quants: &mut [Blo
     ensures near { specs.IsDot4 w.now x.now result }
     ensures quantized { specs.quantize.AreQuantized x.now quants.new }
     ensures near_quantized { specs.IsNearQuantized4 w.now quants.new result }
+    ensures sharp { specs.IsSharp4 w.now weights.new quants.new result }
 {
     load_row_q4(w, weights);
     quantize_row(x, quants);
@@ -466,6 +467,7 @@ pub fn dot_q6_k(w: &[u8], x: &[f32], weights: &mut [BlockQ6K], quants: &mut [Blo
     ensures near { specs.IsDot6 w.now x.now result }
     ensures quantized { specs.quantize.AreQuantized x.now quants.new }
     ensures near_quantized { specs.IsNearQuantized6 w.now quants.new result }
+    ensures sharp { specs.IsSharp6 w.now weights.new quants.new result }
 {
     load_row_q6(w, weights);
     quantize_row(x, quants);

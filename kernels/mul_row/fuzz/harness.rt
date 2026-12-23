@@ -63,6 +63,14 @@ fn main() {
         for b in r.to_bits().to_le_bytes() {
             out.push(b);
         }
+        // And the quants that it left in the scratch, since two of the contract's clauses are about them.
+        i = 0;
+        while i < nb {
+            for b in quants[i].d.to_bits().to_le_bytes() { out.push(b); }
+            for q in quants[i].qs { for b in q.to_le_bytes() { out.push(b); } }
+            for s in quants[i].bsums { for b in s.to_le_bytes() { out.push(b); } }
+            i += 1;
+        }
     }
     let _ = io::write_all(1, &out);
 }

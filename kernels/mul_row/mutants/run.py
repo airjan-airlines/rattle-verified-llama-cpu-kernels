@@ -3,7 +3,7 @@
 it, and is it by a goal or only because the proofs name a step that is gone; and does the fuzz test show a wrong output,
 which is one outside the proved bound, not finite, or
 further from llama.cpp's than the roundings of both allow. `--fuzz` redoes only the second. Results go to mutants/results.tsv."""
-import os, shutil, subprocess, sys
+import concurrent.futures as cf, os, shutil, subprocess, sys, threading
 from pathlib import Path
 K = Path(__file__).resolve().parents[1]; ROOT = K.parents[1]; OUT = ROOT / "build/mul_row/mutants"; NAME = "mul_row"
 ZERO = "    let mut z = 0usize;\n    while z < quants.len() { quants[z].bsums = [0; 16]; z += 1; }\n"
@@ -37,6 +37,10 @@ M = {
  "b10": ("q6: x isn't quantized, so scratch is stale", "    quantize_row(x, quants);\n    vec_dot_q6", "    vec_dot_q6"),
  "b11": ("q6: bsums zeroed after quantizing", "    quantize_row(x, quants);\n    vec_dot_q6", "    quantize_row(x, quants);\n" + ZERO + "    vec_dot_q6"),
  "b12": ("q6: 1% too large", "vec_dot_q6(weights, quants)\n}", "1.01 * vec_dot_q6(weights, quants)\n}"),
+ "a17": ("q4: 1 part in 100,000 too large", "vec_dot_q4(weights, quants)\n}", "1.00001 * vec_dot_q4(weights, quants)\n}"),
+ "b13": ("q6: 1 part in 100,000 too large", "vec_dot_q6(weights, quants)\n}", "1.00001 * vec_dot_q6(weights, quants)\n}"),
+ "a18": ("q4: wrong sign when below 2^-16", "    vec_dot_q4(weights, quants)\n}", "    let r = vec_dot_q4(weights, quants);\n    if r.abs() < 0.0000152587890625 { -r } else { r }\n}"),
+ "b14": ("q6: wrong sign when below 2^-16", "    vec_dot_q6(weights, quants)\n}", "    let r = vec_dot_q6(weights, quants);\n    if r.abs() < 0.0000152587890625 { -r } else { r }\n}"),
  "h01": ("both: the bytes of a half swapped", "x[at] as u16 + x[at + 1] as u16 * 256", "x[at + 1] as u16 + x[at] as u16 * 256"),
  "h02": ("both: quantizing skips the last block", "while i < y.len() {\n        y[i] = quantize_block", "while i + 1 < y.len() {\n        y[i] = quantize_block"),
  "e01": ("equal in effect: x quantized before the row is read", "    load_row_q4(w, weights);\n    quantize_row(x, quants);\n", "    quantize_row(x, quants);\n    load_row_q4(w, weights);\n"),
@@ -44,22 +48,26 @@ M = {
 src = (K / "src/main.rt").read_text(); tsv = K / "mutants/results.tsv"
 rows = dict(l.split("\t", 1) for l in tsv.read_text().splitlines()) if tsv.exists() else {}
 only_fuzz = "--fuzz" in sys.argv  # keeps the proof column of an earlier run
-for id in [a for a in sys.argv[1:] if a != "--fuzz"] or M:
+proving, saving = threading.Lock(), threading.Lock()  # trials share one cache, so one at a time
+def one(id):
     what, old, new = M[id]; assert not old or src.count(old) == 1, (id, src.count(old))
     d = OUT / id / NAME; shutil.rmtree(d.parent, ignore_errors=True); (d / "src").mkdir(parents=True)
     for x in ("specs", "proofs"): shutil.copytree(K / x, d / x)
     (d / "src/main.rt").write_text(src.replace(old, new) if old else src)
     if only_fuzz: old_row = rows[id].split("\t"); verdict, said = old_row[1], old_row[-1]
     else:
-        p = subprocess.run([ROOT / "toolchain/rr", "dev", d.parent, NAME], capture_output=True, text=True, env=dict(os.environ, RR_MEM="3g")); log = p.stdout + p.stderr
+        with proving: p = subprocess.run([ROOT / "toolchain/rr", "dev", d.parent, NAME], capture_output=True, text=True, env=dict(os.environ, RR_MEM="3g")); log = p.stdout + p.stderr
         (d.parent / "dev.log").write_text(log); errors = [l for l in log.splitlines() if l.startswith("error")]
         names = lambda e: "no field" in e or "can be named from here" in e or "names no" in e
         verdict = "accepted" if p.returncode == 0 else "NO ANSWER" if "] exit 1," not in log else \
             "refused, names only" if errors and all(map(names, errors)) else "refused"
         said = " | ".join(e[:160] for e in errors[:3])
-    f = subprocess.run([K / "fuzz/run.sh", "7", "120", d / "src/main.rt"], capture_output=True, text=True, env=dict(os.environ, TAG="_mutant"))
+    f = subprocess.run([K / "fuzz/run.sh", "7", "120", d / "src/main.rt"], capture_output=True, text=True, env=dict(os.environ, TAG=f"_{id}"))
     lines = f.stdout.strip().splitlines() or [f.stderr.strip()[-200:]]
     first = next((l for l in lines if "OUTSIDE" in l), "")
-    rows[id] = "\t".join([what, verdict, "right" if f.returncode == 0 else "WRONG", first[:200], lines[-1][:190], said])
-    tsv.write_text("".join(f"{k}\t{v}\n" for k, v in sorted(rows.items()))); print(id, rows[id], flush=True)
+    rows[id] = "\t".join([what, verdict, "right" if f.returncode == 0 else "WRONG", first[:200], lines[-1][:240], said])
+    shutil.rmtree(ROOT / f"build/mul_row/fuzz_{id}", ignore_errors=True)
+    with saving: tsv.write_text("".join(f"{k}\t{v}\n" for k, v in sorted(rows.items())))
+    print(id, rows[id], flush=True)
     for x in ("specs", "proofs"): shutil.rmtree(d / x)
+with cf.ThreadPoolExecutor(4) as pool: list(pool.map(one, [a for a in sys.argv[1:] if a != "--fuzz"] or M))

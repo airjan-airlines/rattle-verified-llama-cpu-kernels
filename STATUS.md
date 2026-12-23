@@ -1,4 +1,4 @@
-# Status, 2026-12-22
+# Status, 2026-12-23
 
 Audited = contract read, and the proof rerun from scratch by the main session, not only by its agent.
 
@@ -14,7 +14,7 @@ Audited = contract read, and the proof rerun from scratch by the main session, n
 | softmax (with masked rows) | Audited; fuzz rerun. No in-place variant |
 | vec_dot_q6_k | Audited; fuzz rerun |
 | rms_norm (f64, and upstream-step f32: separate, in place, fused with mul) | Audited; fuzz rerun |
-| mul_row (raw weight bytes and f32 activations to one dot product, q4_K and q6_K) | Audited; fuzz rerun |
+| mul_row (raw weight bytes and f32 activations to one dot product, q4_K and q6_K) | Audited; fuzz rerun. Contract strengthened after `docs/SPEC_AUDIT.md`, then proved and fuzzed again |
 
 Not covered: SIMD, speed, a run on a real model, RoPE frequencies, the KV cache, in-place softmax and silu, how errors
 add up across a model. The proofs are about the Rattle code. Only fuzzing links it to llama.cpp's scalar C.

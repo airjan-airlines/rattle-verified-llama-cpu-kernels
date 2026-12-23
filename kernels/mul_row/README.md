@@ -26,8 +26,16 @@ For all inputs that meet the preconditions, each ends, doesn't overflow or index
 - `slip` is half a quantization step (peak / 127), plus 2^-13 of it for the rounding of the scale, plus 3.8e-37
   for blocks so small that they become zeros.
 
-Two more postconditions give the first stage: `quants` holds the q8_K form of `x` (`quantize_q8_k`'s own contract), and `r` is within
+Three more postconditions say more. Two give the first stage: `quants` holds the q8_K form of `x` (`quantize_q8_k`'s own contract), and `r` is within
 gamma(nb + k) * sum of mass(i) |a(i)| + under(nb) of the exact dot product with the quantized activations a(i). That part has no Q.
+
+The last, `sharp`, is the tightest. `weights` holds exactly the row's blocks, and `r` is within the dot kernel's own bound for them and `quants`:
+gamma(nb + k) * (the sum over the blocks of |the block's sum|) + under(nb), where q4_K takes the sum of d * scale * quant and that of dmin * min apart. It takes
+sizes after the terms of a block cancel, and the clauses above take them before.
+
+**Read the four together.** `near` is the one about the original activations, and alone it lets a result be off by about 0.4% of peak * sum |W|. With a
+result 1 part in 100,000 too large, no row in the tests left it, and `near_quantized` caught it. Where the terms inside a block cancel, even those two allow the
+wrong sign, and `sharp` doesn't. Across blocks, terms can still cancel, and then even `sharp` says little about the relative error.
 
 ### How large that is
 
@@ -36,7 +44,7 @@ gamma(nb + k) * sum of mass(i) |a(i)| + under(nb) of the exact dot product with 
 if each loss has the sign of its weight. The fuzzer builds such rows and reaches 0.998 of the bound, so it can hardly be made smaller.
 
 Rows whose terms cancel get a bound that says little about the *relative* error. For 4096 weights and activations drawn at random from
-bell curves (sd 1, independent; a simulation, not a proof), sum |W x| is 2600, the dot product is about 65, Q is 39, R is 0.02,
+bell curves (sd 1, independent; a simulation, not a proof), sum |W x| is 2600, the dot product is about 65, Q is 39, R is 0.02 for q4_K (0.003 for q6_K, whose masses are smaller),
 and the real loss is about 0.4. So Q is 1.5% of sum |W x|, but more than half of a typical such dot product, and 90 times the usual loss.
 
 For up to 4096 numbers with each |x| <= P, `Evidence.at_4096_q4` and `at_4096_q6` prove the simpler
@@ -78,7 +86,7 @@ that a block's weight in the dot kernel's spec is the one in the dequantizer's.
 
 ```
 kernels/mul_row/prove.sh          # rr mul_row build/mul_row/proved --proved --build-only -o /out/final mul_row
-[mul_row] exit 0, 124 s, peak 2020 MiB
+[mul_row] exit 0, 139 s, peak 1991 MiB
 exit 0
 the proved program itself: exit 0
 ```
@@ -99,7 +107,12 @@ Lemmas in `proofs/Evidence.antt`, part of the proved crate:
   (`refuses_no_mins4`); the result with d and dmin swapped (`refuses_swapped4`); 0 where only the last weight counts (`refuses_dropped_last4`, `refuses_dropped_last6`);
   and, for rows of 1 to 16 blocks, the sum without one block (`refuses_skipped_block4`, `refuses_skipped_block6`).
 
-These are for chosen weights. Where terms cancel, a result of 0 can be within Q, and then the contract accepts it, as it must.
+- The first stage refuses errors that the main clause has room for: with activations of -127, a q4_K result 1 part in 100,000 off, and a q6_K result
+  2 parts in 1,000,000 off (`refuses_slightly_off4`, `refuses_slightly_off6`).
+
+- Where all but 2^-17 cancels inside a block, `sharp`'s bound refuses -2^-17 (`refuses_wrong_sign4`, `refuses_wrong_sign6`).
+
+All but NaN and infinity are for chosen weights. Where terms cancel, a result of 0 can be within Q, and then the contract accepts it, as it must.
 
 ### Fuzzing (testing, not proof)
 
@@ -107,62 +120,75 @@ These are for chosen weights. Where terms cancel, a result of 0 can be within Q,
 own decoder in `check.py`), and with llama.cpp's scalar `quantize_row_q8_K_ref` and `ggml_vec_dot_q{4,6}_K_q8_K_generic`. The cases have 0 to 16 blocks and one of 512 per format, halves that are 0,
 subnormal and the largest, x up to 2^70, ties, subnormals, zeros, and losses that all have their weight's sign.
 
+From seed 21 on, it also checks the two clauses on the quants that the function leaves in the scratch: d and qs equal upstream's in each bit (or are all 0 in a tiny
+block), `bsums` are their sums, and the result is within the first stage's bound of the exact dot product with them. The worst error was 0.425 of that bound.
+From seed 31 on, it checks `sharp` too, and a sixth of the rows have blocks that cancel but for one pair. The worst error was 0.412 of `sharp`'s bound.
+
 | Seed | Rows | Blocks | Failures | Worst error / bound, q4 and q6 | Equal to upstream in each bit |
 |---|---|---|---|---|---|
 | 11 | 2000 | 7663 | 0 | 0.998, 0.998 | 1096 |
 | 12 | 2000 | 7473 | 0 | 0.998, 0.998 | 1074 |
 | 13 | 2000 | 7142 | 0 | 0.998, 0.998 | 1082 |
+| 21, 22, 23 | 700 each | 9752 in all | 0 | 0.998, 0.998 | 1144 in all |
+| 31, 32, 33 | 600 each | 8957 in all | 0 | 0.998, 0.998 | 1019 in all |
 
 Upstream's result was inside our bound in every row too. That is an observation, not a theorem. The largest difference between the two was 3.3e-7 of the sum of mass * (|x| + slip).
 
 ### Mutants
 
 `mutants/run.py` changes one thing in the body and keeps contracts and proofs. A refusal can mean only that the proof script no longer fits, so each
-change is also run through the fuzzer (seed 7, 120 rows, garbage in the scratch). The three counts are rows. The first two break `near`, the main
-postcondition. The third is a result that `near` allows, but that is further from upstream's than the roundings of both can explain.
+change is also run through the fuzzer (seed 7, 120 rows, garbage in the scratch). The counts are rows, of 60 for each format. The first two break `near`, the main
+postcondition. The third is a result that `near` allows, but that is further from upstream's than the roundings of both can explain. The fourth, which overlaps
+them, breaks `quantized`, `near_quantized` or `sharp` with a finite result. The fifth is those of them that break `sharp`.
 
-| Id | Change | `rr dev` | Not finite | Outside the bound | Within it, but too far from upstream | Example (result, exact, bound) |
-|---|---|---|---|---|---|---|
-| c00 | control: no change | accepted | 0 | 0 | 0 |  |
-| a01 | q4: d and dmin swapped | refused, goal | 0 | 42 | 7 | 5.944e+29, 6.785e+28, 3.12e+28 |
-| a02 | q4: dmin read from d's bytes | refused, goal | 0 | 32 | 17 | 1.185e+29, 6.785e+28, 3.12e+28 |
-| a03 | q4: scales from 1 byte early | refused, goal | 0 | 29 | 9 | 2.567e+29, 6.785e+28, 3.12e+28 |
-| a04 | q4: quants from 1 byte early | refused, goal | 0 | 14 | 15 | 3.465e+28, 6.785e+28, 3.12e+28 |
-| a05 | q4: the last scale byte isn't read | refused, goal | 0 | 15 | 25 | -1073, -1035, 31.9 |
-| a06 | q4: the last quant byte isn't read | refused, goal | 0 | 18 | 20 | -951.6, -1035, 31.9 |
-| a07 | q4: the last block isn't read, so scratch is stale | refused, goal | 59 | 0 | 0 |  |
-| a08 | q4: the first block isn't read, so scratch is stale | refused, goal | 59 | 0 | 0 |  |
-| a09 | q4: block index off by one, around the end | refused, goal | 0 | 41 | 5 | -5.248e+28, 6.785e+28, 3.12e+28 |
-| a10 | q4: blocks 143 bytes apart | refused, goal | 17 | 15 | 1 | 0.04587, 1.74e+04, 5500 |
-| a11 | q4: the row isn't read | refused, script | 59 | 0 | 0 |  |
-| a12 | q4: x isn't quantized, so scratch is stale | refused, script | 59 | 0 | 0 |  |
-| a13 | q4: bsums zeroed after quantizing | refused, script | 0 | 29 | 14 | 1.347e+29, 6.785e+28, 3.12e+28 |
-| a14 | q4: the dot product before the quantizing | refused, script | 59 | 0 | 0 |  |
-| a15 | q4: returns 0 | refused, goal | 0 | 44 | 5 | 0, 6.785e+28, 3.12e+28 |
-| a16 | q4: 1% too large | refused, goal | 0 | 5 | 43 | 1.038e-05, 1.028e-05, 4.05e-08 |
-| b01 | q6: d read 2 bytes early | refused, goal | 18 | 29 | 2 | 4.514e-17, 5.337e-18, 1.35e-18 |
-| b02 | q6: low bits from 1 byte late | refused, goal | 0 | 23 | 6 | 1.484e-17, 5.337e-18, 1.35e-18 |
-| b03 | q6: high bits from 1 byte early | refused, goal | 0 | 23 | 7 | 1.597e-17, 5.337e-18, 1.35e-18 |
-| b04 | q6: scales from 1 byte early | refused, goal | 0 | 27 | 2 | 8.405e-18, 5.337e-18, 1.35e-18 |
-| b05 | q6: the last scale isn't read | refused, goal | 0 | 26 | 19 | -1.415e+30, -1.087e+30, 2.65e+29 |
-| b06 | q6: scales from 128 on taken as 255 - v | refused, goal | 0 | 37 | 8 | 1.109e+30, -1.087e+30, 2.65e+29 |
-| b07 | q6: the last block isn't read, so scratch is stale | refused, goal | 59 | 0 | 0 |  |
-| b08 | q6: block index off by one, around the end | refused, goal | 0 | 38 | 6 | 8.548e+30, -1.087e+30, 2.65e+29 |
-| b09 | q6: blocks 208 bytes apart | refused, goal | 14 | 16 | 3 | -7.56e-15, 5.337e-18, 1.35e-18 |
-| b10 | q6: x isn't quantized, so scratch is stale | refused, script | 59 | 0 | 0 |  |
-| b11 | q6: bsums zeroed after quantizing | refused, script | 0 | 0 | 0 |  |
-| b12 | q6: 1% too large | refused, goal | 0 | 6 | 40 | 1.516e+17, 1.501e+17, 5.91e+14 |
-| e01 | equal in effect: x quantized before the row is read | accepted | 0 | 0 | 0 |  |
-| h01 | both: the bytes of a half swapped | refused, goal | 27 | 71 | 3 | 0.04794, 1.74e+04, 5500 |
-| h02 | both: quantizing skips the last block | refused, goal | 118 | 0 | 0 |  |
+| Id | Change | `rr dev` | Not finite | Outside the bound | Within it, but too far from upstream | Breaks a clause on the scratch | Breaks `sharp` | Example (result, exact, bound) |
+|---|---|---|---|---|---|---|---|---|
+| c00 | control: no change | accepted | 0 | 0 | 0 | 0 | 0 | |
+| a01 | q4: d and dmin swapped | refused, goal | 0 | 40 | 5 | 55 | 55 | 5.944e+29, 6.785e+28, 3.12e+28 |
+| a02 | q4: dmin read from d's bytes | refused, goal | 0 | 23 | 22 | 45 | 45 | 1.185e+29, 6.785e+28, 3.12e+28 |
+| a03 | q4: scales from 1 byte early | refused, goal | 0 | 27 | 9 | 47 | 47 | 2.567e+29, 6.785e+28, 3.12e+28 |
+| a04 | q4: quants from 1 byte early | refused, goal | 0 | 24 | 8 | 33 | 33 | 3.465e+28, 6.785e+28, 3.12e+28 |
+| a05 | q4: the last scale byte isn't read | refused, goal | 0 | 13 | 27 | 40 | 40 | -1073, -1035, 31.9 |
+| a06 | q4: the last quant byte isn't read | refused, goal | 0 | 20 | 21 | 43 | 43 | -951.6, -1035, 31.9 |
+| a07 | q4: the last block isn't read, so scratch is stale | refused, goal | 59 | 0 | 0 | 0 | 0 | |
+| a08 | q4: the first block isn't read, so scratch is stale | refused, goal | 59 | 0 | 0 | 0 | 0 | |
+| a09 | q4: block index off by one, around the end | refused, goal | 0 | 28 | 7 | 39 | 39 | -5.248e+28, 6.785e+28, 3.12e+28 |
+| a10 | q4: blocks 143 bytes apart | refused, goal | 16 | 17 | 2 | 19 | 19 | 0.04587, 1.74e+04, 5500 |
+| a11 | q4: the row isn't read | refused, script | 59 | 0 | 0 | 0 | 0 | |
+| a12 | q4: x isn't quantized, so scratch is stale | refused, script | 59 | 0 | 0 | 0 | 0 | |
+| a13 | q4: bsums zeroed after quantizing | refused, script | 0 | 24 | 16 | 56 | 41 | 1.347e+29, 6.785e+28, 3.12e+28 |
+| a14 | q4: the dot product before the quantizing | refused, script | 59 | 0 | 0 | 0 | 0 | |
+| a15 | q4: returns 0 | refused, goal | 0 | 38 | 7 | 55 | 55 | 0, 6.785e+28, 3.12e+28 |
+| a16 | q4: 1% too large | refused, goal | 0 | 3 | 42 | 55 | 55 | -7.577e+05, -6.764e+05, 7.42e+04 |
+| a17 | q4: 1 part in 100,000 too large | refused, goal | 0 | 0 | 3 | 52 | 52 | |
+| a18 | q4: wrong sign when below 2^-16 | refused, script | 0 | 8 | 1 | 10 | 10 | -2.074e-22, 2.008e-22, 6.69e-23 |
+| b01 | q6: d read 2 bytes early | refused, goal | 23 | 16 | 5 | 28 | 28 | 4.514e-17, 5.337e-18, 1.35e-18 |
+| b02 | q6: low bits from 1 byte late | refused, goal | 0 | 21 | 10 | 34 | 34 | 1.484e-17, 5.337e-18, 1.35e-18 |
+| b03 | q6: high bits from 1 byte early | refused, goal | 0 | 25 | 6 | 34 | 34 | 1.597e-17, 5.337e-18, 1.35e-18 |
+| b04 | q6: scales from 1 byte early | refused, goal | 0 | 15 | 6 | 33 | 33 | 8.405e-18, 5.337e-18, 1.35e-18 |
+| b05 | q6: the last scale isn't read | refused, goal | 0 | 17 | 13 | 30 | 30 | -1.415e+30, -1.087e+30, 2.65e+29 |
+| b06 | q6: scales from 128 on taken as 255 - v | refused, goal | 0 | 28 | 5 | 33 | 33 | 1.109e+30, -1.087e+30, 2.65e+29 |
+| b07 | q6: the last block isn't read, so scratch is stale | refused, goal | 59 | 0 | 0 | 0 | 0 | |
+| b08 | q6: block index off by one, around the end | refused, goal | 0 | 31 | 6 | 42 | 42 | 8.548e+30, -1.087e+30, 2.65e+29 |
+| b09 | q6: blocks 208 bytes apart | refused, goal | 18 | 16 | 3 | 22 | 22 | -7.56e-15, 5.337e-18, 1.35e-18 |
+| b10 | q6: x isn't quantized, so scratch is stale | refused, script | 59 | 0 | 0 | 0 | 0 | |
+| b11 | q6: bsums zeroed after quantizing | refused, script | 0 | 0 | 0 | 49 | 0 | |
+| b12 | q6: 1% too large | refused, goal | 0 | 4 | 32 | 46 | 46 | -1.135, -0.4882, 0.639 |
+| b13 | q6: 1 part in 100,000 too large | refused, goal | 0 | 0 | 5 | 45 | 45 | |
+| b14 | q6: wrong sign when below 2^-16 | refused, script | 0 | 3 | 0 | 5 | 5 | -3.992e-18, 5.337e-18, 1.35e-18 |
+| e01 | equal in effect: x quantized before the row is read | accepted | 0 | 0 | 0 | 0 | 0 | |
+| h01 | both: the bytes of a half swapped | refused, goal | 23 | 57 | 4 | 81 | 81 | 0.04794, 1.74e+04, 5500 |
+| h02 | both: quantizing skips the last block | refused, goal | 118 | 0 | 0 | 0 | 0 | |
 
 "goal": a goal of the changed code can't be proved. "script": the proofs name a step that the change took away, or the change adds a
 loop without an invariant, so this refusal alone shows nothing about the contract, and the wrong output does.
 
 - 29 changes give results that break `near`, and all are refused. None of them was accepted.
+- `a18` and `b14` do so too, and both also break `sharp` in every row that they get wrong.
 - **A 1% error (`a16`, `b12`) is within the main bound in most rows**, because Q is that large. What pins the arithmetic down is
   the first-stage postcondition `near_quantized`, whose bound has no Q.
-- `b11` gives right results, since the q6_K product doesn't read `bsums`. The contract's `quantized` part still rules it out for most x, as it promises true sums.
+- `a17` and `b13` are within the main bound in **every** row. `near_quantized` catches both.
+- `b11` gives right results, since the q6_K product doesn't read `bsums`. It breaks only `quantized`, which promises true sums.
 - `e01` is as good as the original, and is accepted.
 
 `a09` was also built with `--proved`: `rr mul_row_broken build/mul_row/broken --proved --build-only -o /out/broken mul_row` ends with exit 1
@@ -172,12 +198,16 @@ loop without an invariant, so this refusal alone shows nothing about the contrac
 
 - Scalar code only. llama.cpp runs SIMD versions, which are not modelled.
 - Whether an activation is at most 2^70, and whether halves are finite, is for the caller to check.
-- R uses the sum of the masses, where the dot kernels' own bound has a sharper size (sums taken before absolute values). It is a small part of the total.
+- R in the main clause uses the sum of the masses. `sharp` has the smaller size, but only against the quantized activations.
 - Nothing is said about speed. The function hasn't been timed.
 
 ## Spec holes
 
-None was found in the finished contract, by the lemmas and mutants above. Two things that it would be easy to read into it, and that it doesn't say:
+One was found after the kernel was first called finished, by the review in `docs/SPEC_AUDIT.md` and not by the tests here. The contract had only the first three
+clauses, and with those a result of the wrong sign was allowed where terms cancel inside a block. The code was right, and the proof had the sharper bound inside, but the contract
+didn't pass it on. `sharp` now does.
+
+Two things that it would be easy to read into it, and that it doesn't say:
 
 - It bounds the distance to the exact result, not to llama.cpp's.
 - Where terms cancel, Q can exceed |dot|, so neither the sign nor the size of a small result is certain. This is so for any code with these formats.
