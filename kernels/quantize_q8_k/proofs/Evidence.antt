@@ -1,0 +1,236 @@
+-- What shows that the contract isn't empty: inputs that meet it, an output that meets it, and wrong outputs that don't.
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌-◌ as ◌-ℕ◌, ◌<◌, ◌^◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same, has_some, same_elements
+from Rattle.quantize_q8_k.crate.proofs.Floats use IsScale, scale
+from Rattle.quantize_q8_k.crate.proofs.Loops use some_inj
+from Rattle.quantize_q8_k.crate.proofs.Math use down as down_side, of_eq, up as up_side
+from Rattle.quantize_q8_k.crate.proofs.Whole use at_replicate, at_same, filled, minus_127
+from Rattle.quantize_q8_k.specs use
+    AllFinite, AllWithin, AreSums, At, Decodes, InRange, IsNear, IsFirst, IsFlushed, IsQuantized, IsScaled, bound, computed_d, computed_quant, computed_scale, int, sum, tiny
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Float use Float, fin, inf, nan
+from RattleIntegers.Integer use negsuc, pos, ℤ, ◌+ℤ◌
+from native.List use drop, get_elem?, get_elem?-eq-none, length, length-take_of_le, replicate, set, take, length-replicate, drop-replicate, take-replicate
+from reals.Rational.Rat use abs, computes, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌, ◌<◌ as ◌<ℚ◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra, ≤_trans
+use native.Nat as NL
+from RattleIeee.Float use binary32
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleFloats.Support.Numbers use T
+use reals.Solver.Order as Ord
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- The preconditions, for any length n and any finite values: f gives each one's sign, digits and exponent.
+
+pub listed : (ℕ → Bool × ℕ × ℤ) → ℕ → List Float
+listed f zero = []
+listed f (suc n) = fin (f 0).0 (f 0).1 (f 0).2 ∷ listed (λ i. f (suc i)) n
+
+pub any_finite_floats : (f : ℕ → Bool × ℕ × ℤ) (n : ℕ) → (length (listed f n) ≡ n) × AllFinite (listed f n)
+unfolding listed
+any_finite_floats f zero = (refl, λ i v at. absurd (grind_qf only at))
+any_finite_floats f (suc n) =
+    let (size, rest) = any_finite_floats (λ i. f (suc i)) n in
+    (ap suc size,
+      elim [
+        | zero ↦ λ v at. subst IsFinite (some_inj at) tt
+        | suc i ↦ λ v at. rest i v at
+      ])
+
+-- ---- A block and its right output: 127, then 255 times -1. The scale is -1.
+
+abbrev x : List Float
+x = fin false 127 (pos 0) ∷ replicate 255 (fin true 1 (pos 0))
+
+abbrev right_d : Float
+right_d = fin true 1 (pos 0)
+
+abbrev right_qs : List ℤ
+right_qs = negsuc 126 ∷ replicate 255 (pos 1)
+
+abbrev right_sums : List ℤ
+right_sums = negsuc 111 ∷ replicate 15 (pos 16)
+
+every : (P : ℕ → Float → Type 0) → P 0 (fin false 127 (pos 0)) → ((i : ℕ) → P (suc i) (fin true 1 (pos 0)))
+    → (i : ℕ) (v : Float) → At x i v → P i v
+every P first others zero v at = subst (P 0) (some_inj at) first
+every P first others (suc i) v at = subst (P (suc i)) (sym (at_same 255 i _ v at)) (others i)
+
+each_quant : (P : ℕ → ℤ → Type 0) → P 0 (negsuc 126) → ((i : ℕ) → P (suc i) (pos 1))
+    → (i : ℕ) (q : ℤ) → At right_qs i q → P i q
+each_quant P first others zero q at = subst (P 0) (some_inj at) first
+each_quant P first others (suc i) q at = subst (P (suc i)) (sym (at_same 255 i _ q at)) (others i)
+
+pub x_meets_requires : (length x ≡ 256) × AllFinite x
+x_meets_requires = (ap suc (length-replicate 255 _), every (λ _ v. IsFinite v) tt (λ _. tt))
+
+abbrev p : Float
+p = fin false 127 (pos 0)
+
+one_below : abs (val (fin true 1 (pos 0))) ≤ abs (val p)
+unfolding computes val
+one_below = tt
+
+p_big : tiny <ℚ abs (val p)
+unfolding computes val
+p_big h = h
+
+p_size : abs (val p) ≡ nat 127
+unfolding val
+p_size = Ord.abs_of_nonneg ℚ_algebra _ (//_nonneg 127 1)
+
+x_largest : AllWithin x p
+x_largest = every (λ _ v. abs (val v) ≤ abs (val p)) (Ord.≤_refl ℚ_algebra _) (λ _. one_below)
+
+each_pair : (P : Float → ℤ → Type 0) → P p (negsuc 126) → P (fin true 1 (pos 0)) (pos 1)
+    → (i : ℕ) (v : Float) (q : ℤ) → At x i v → At right_qs i q → P v q
+each_pair P first others zero v q at at' = subst₂ P (some_inj at) (some_inj at') first
+each_pair P first others (suc i) v q at at' =
+    subst₂ P (sym (at_same 255 i _ v at)) (sym (at_same 255 i _ q at')) others
+
+near_first : IsNear right_d p (negsuc 126)
+unfolding computes val
+near_first = tt
+
+near_other : IsNear right_d (fin true 1 (pos 0)) (pos 1)
+unfolding computes val
+near_other = tt
+
+first_group : sum (take 16 right_qs) ≡ negsuc 111
+unfolding replicate
+first_group = refl
+
+other_groups : (j : ℕ) → suc j < 16 → sum (take 16 (drop (16 *ℕ suc j) right_qs)) ≡ pos 16
+unfolding replicate
+other_groups j l =
+    let from : drop (16 *ℕ suc j) right_qs ≡ drop (15 +ℕ 16 *ℕ j) (replicate 255 (pos 1)) =
+      ap (λ n. drop n right_qs) {x = 16 *ℕ suc j} {y = suc (15 +ℕ 16 *ℕ j)} omega in
+    ap (λ l. sum (take 16 l)) (from ∙ drop-replicate (15 +ℕ 16 *ℕ j) 255 (pos 1)) ∙ ap sum (take-replicate 16 (255 -ℕ (15 +ℕ 16 *ℕ j)) (pos 1))
+    ∙ ap (λ n. sum (replicate n (pos 1))) {x = min 16 (255 -ℕ (15 +ℕ 16 *ℕ j))} {y = 16} omega
+
+right_sums_are : AreSums right_qs right_sums
+right_sums_are zero l = ap some (sym first_group)
+right_sums_are (suc j) l = at_replicate 15 j (pos 16) omega ∙ ap some (sym (other_groups j l))
+
+p_fits : T (fits binary32 p)
+unfolding fits
+p_fits = tt
+
+one_fits : T (fits binary32 right_d)
+unfolding fits
+one_fits = tt
+
+pub right_is_accepted : IsQuantized x right_d right_qs right_sums
+right_is_accepted =
+    filled x p right_d right_qs right_sums (ap suc (length-replicate 255 _)) (ap suc (length-replicate 255 _))
+      (ap suc (length-replicate 15 _)) x_largest (inr (0, (refl, λ i v l at. absurd (omega only l))))
+      (p_big, scale (fin true 127 (pos 0)) p minus_127 p_fits tt p_big) one_fits
+      (each_quant (λ _ q. InRange q) omega (λ _. omega))
+      (each_pair (IsNear right_d) near_first near_other)
+      right_sums_are refl (each_pair (λ v q. q ≡ computed_quant right_d v) refl refl)
+
+-- ---- Wrong outputs for that block, each with any d and bsums where these aren't what is wrong.
+
+-- The block isn't all tiny, and d is at most a little over 1 in size.
+only_scaled : (d : Float) (qs bsums : List ℤ) → IsQuantized x d qs bsums
+    → ((k : ℕ) × At qs k (negsuc 126)) × Decodes bound x d qs × (abs (val d) ≤ 𝟙 + 1 // (2 ^ 21))
+only_scaled d qs bsums (_, _, _, _, _, inl zeros) =
+    absurd (p_big (zeros.all_tiny 0 p refl))
+only_scaled d qs bsums (_, _, _, _, _, inr (k, p', s)) =
+    let top : abs (val p') ≤ nat 127 = ≤_trans _ _ _ (x_largest k p' s.first.0) (of_eq p_size) in
+    let sum' = nat 127 * val d + val p' in
+    ((k, s.lowest), s.decodes,
+      Ord.abs-≤ ℚ_algebra _ _
+        (lin (top & s.scale & up_side sum' & down_side (val p')) (reify atom) unfold follows in tt)
+        (lin (top & s.scale & down_side sum' & up_side (val p')) (reify atom) unfold follows in tt))
+
+pub zeros_are_rejected : (d : Float) (bsums : List ℤ) → ¬ IsQuantized x d (replicate 256 (pos 0)) bsums
+zeros_are_rejected d bsums it =
+    let ((k, at), _, _) = only_scaled d _ bsums it in
+    let e : negsuc 126 ≡ pos 0 = at_same 256 k (pos 0) (negsuc 126) at in grind_qf only e
+
+-- Quant i made of float i + 1, for i up to 254, and then any last one but -127.
+pub shifted_is_rejected : (d : Float) (bsums : List ℤ) → ¬ IsQuantized x d (replicate 256 (pos 1)) bsums
+shifted_is_rejected d bsums it =
+    let ((k, at), _, _) = only_scaled d _ bsums it in
+    let e : negsuc 126 ≡ pos 1 = at_same 256 k (pos 1) (negsuc 126) at in grind_qf only e
+
+minus_one : val (fin true 1 (pos 0)) ≡ neg 𝟙
+unfolding val
+minus_one = refl
+
+-- The last quant was never written, and is 0.
+pub dropped_last_is_rejected :
+    (d : Float) (bsums : List ℤ) → ¬ IsQuantized x d (set right_qs 255 (pos 0)) bsums
+dropped_last_is_rejected d bsums it =
+    let (_, decodes, size) = only_scaled d _ bsums it in
+    let err = decodes 255 (fin true 1 (pos 0)) (pos 0) (at_replicate 255 254 _ omega)
+        (at_set_same right_qs 255 (pos 0) (subst (λ n. 255 < suc n) (sym (length-replicate 255 (pos 1))) omega)) in
+    lin (err & minus_one & up_side (val d * int (pos 0) - val (fin true 1 (pos 0))) & size) (reify atom) unfold follows in tt
+
+pub short_is_rejected : (d : Float) (bsums : List ℤ) → ¬ IsQuantized x d (take 255 right_qs) bsums
+short_is_rejected d bsums it =
+    let size : length (take 255 right_qs) ≡ 255 =
+      length-take_of_le 255 right_qs (subst (λ n. 255 ≤ℕ suc n) (sym (length-replicate 255 (pos 1))) omega) in
+    omega only (size, it.1)
+
+pub nan_is_rejected : (x : List Float) (s q : Bool) (n : ℕ) (qs bsums : List ℤ) → ¬ IsQuantized x (nan s q n) qs bsums
+nan_is_rejected _ _ _ _ _ _ it = it.0
+
+pub infinity_is_rejected : (x : List Float) (s : Bool) (qs bsums : List ℤ) → ¬ IsQuantized x (inf s) qs bsums
+infinity_is_rejected _ _ _ _ it = it.0
+
+-- ---- The contract fixes the output: for each block, at most one d, one list of quants and one of sums meet it.
+
+one_list : (a b : List ℤ) (n : ℕ) → length a ≡ n → length b ≡ n
+    → ((i : ℕ) (q r : ℤ) → i < n → At a i q → At b i r → q ≡ r) → a ≡ b
+one_list a b n la lb each = same_elements a b λ i. elim (cases i) [
+  | inl inside ↦
+      let (q, at) = has_some a i (omega only (inside, la)) in
+      let (r, at') = has_some b i (omega only (inside, lb)) in
+      at ∙ ap some (each i q r inside at at') ∙ sym at'
+  | inr outside ↦
+      get_elem?-eq-none a (omega only (outside, la)) ∙ sym (get_elem?-eq-none b (omega only (outside, lb)))
+]
+  where
+    cases : (i : ℕ) → (i < n) ⊎ (n ≤ℕ i)
+    cases i = omega
+
+same_first : (x : List Float) (p p' : Float) (k k' : ℕ)
+    → IsFirst x p k → AllWithin x p → IsFirst x p' k' → AllWithin x p' → p ≡ p'
+same_first x p p' k k' f a f' a' = elim (order k k') [
+  | inl less ↦ absurd (f'.1 k p less f.0 (a k' p' f'.0))
+  | inr (inl more) ↦ absurd (f.1 k' p' more f'.0 (a' k p f.0))
+  | inr (inr same) ↦ some_inj (sym f.0 ∙ subst (λ j. At x j p') (sym same) f'.0)
+]
+  where
+    order : (k k' : ℕ) → (k < k') ⊎ ((k' < k) ⊎ (k ≡ k'))
+    order k k' = omega
+
+pub only_one : (x : List Float) (d d' : Float) (qs qs' b b' : List ℤ)
+    → length x ≡ 256 → IsQuantized x d qs b → IsQuantized x d' qs' b' → (d ≡ d') × (qs ≡ qs') × (b ≡ b')
+only_one x d d' qs qs' b b' l (_, n, m, _, sums, how) (_, n', m', _, sums', how') =
+    let (one_d, one_qs) = both how how' in
+    (one_d, one_qs, one_list b b' 16 m m' λ j q r inside at at'.
+        some_inj (sym at ∙ sums j inside ∙ ap (λ l. some (sum (take 16 (drop (16 *ℕ j) l)))) one_qs ∙ sym (sums' j inside) ∙ at'))
+  where
+    apart : (k : ℕ) (p : Float) (d d' : Float) (qs qs' : List ℤ) → IsFlushed x d qs → IsScaled x d' qs' k p → ⊥
+    apart k p d d' qs qs' z s = s.not_tiny (z.all_tiny k p s.first.0)
+
+    both : IsFlushed x d qs ⊎ ((k : ℕ) × (p : Float) × IsScaled x d qs k p)
+        → IsFlushed x d' qs' ⊎ ((k : ℕ) × (p : Float) × IsScaled x d' qs' k p) → (d ≡ d') × (qs ≡ qs')
+    both (inl z) (inl z') = (z.no_scale ∙ sym z'.no_scale, z.no_quants ∙ sym z'.no_quants)
+    both (inl z) (inr (k, p, s)) = absurd (apart k p d d' qs qs' z s)
+    both (inr (k, p, s)) (inl z) = absurd (apart k p d' d qs' qs z s)
+    both (inr (k, p, s)) (inr (k', p', s')) =
+        let same = same_first x p p' k k' s.first s.largest s'.first s'.largest in
+        (s.exact_d ∙ ap computed_d same ∙ sym s'.exact_d,
+          one_list qs qs' 256 n n' λ i q r inside at at'.
+            let (v, at_x) = has_some x i (omega only (inside, l)) in
+            s.exact_quants i v q at_x at ∙ ap (λ p. computed_quant (computed_scale p) v) same
+            ∙ sym (s'.exact_quants i v r at_x at'))

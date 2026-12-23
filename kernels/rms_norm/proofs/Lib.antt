@@ -1,0 +1,320 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Sums
+pub mod Roots
+pub mod Start
+pub mod Filling
+pub mod Floats
+pub mod Scale
+pub mod Mean
+pub mod Inverse
+pub mod Elements
+pub mod MeanF32
+pub mod InverseF32
+pub mod ElementsF32
+pub mod Steps
+pub mod Evidence
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.rms_norm.crate.needs use
+    inverse_rms-loop-i-init-goal, inverse_rms-loop-i-preserved-goal, inverse_rms-returns-goal,
+    inverse_rms_f32-loop-i-init-goal, inverse_rms_f32-loop-i-preserved-goal, inverse_rms_f32-returns-goal,
+    main-rms_norm-requires-clause-row-goal, main-rms_norm_f32-requires-clause-row-goal,
+    main-rms_norm_in_place_f32-requires-goal, main-rms_norm_mul_f32-requires-clause-row-goal,
+    main-rms_norm_mul_f32-requires-clause-weights-goal, rms_norm-loop-i-preserved-goal, rms_norm-returns-goal,
+    rms_norm_f32-loop-i-preserved-goal, rms_norm_f32-returns-goal, rms_norm_in_place_f32-loop-i-preserved-goal,
+    rms_norm_in_place_f32-returns-goal, rms_norm_mul_f32-loop-i-preserved-goal, rms_norm_mul_f32-returns-goal
+from Rattle.rms_norm.crate.proofs.Elements use element_near
+from Rattle.rms_norm.crate.proofs.ElementsF32 use element_near_f32, weighted_near
+from Rattle.rms_norm.crate.proofs.Filling use Filled, Untouched, all_filled, at_end_of, filled_next, same_element, untouched_next
+from Rattle.rms_norm.crate.proofs.Inverse use inverse_is
+from Rattle.rms_norm.crate.proofs.InverseF32 use IsSoFarF32, inverse_is_f32
+from Rattle.rms_norm.crate.proofs.Mean use AllHeld
+from Rattle.rms_norm.crate.proofs.Start use IsSoFar
+from Rattle.rms_norm.crate.proofs.Steps use count_is, same_finite, one_val, sum_begins, sum_begins_f32, sum_next, sum_next_f32, three, three_f32, three_weights, wide_is, zero_float, zero_is, zero_val
+from Rattle.rms_norm.specs use
+    EachNormal, EachNormalF32, EachWeighted, IsInverse, IsInverseF32, Near, absolute, absolute_f32, absolute_mul, normal,
+    relative, relative_f32, relative_mul
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite
+from RattleFloats.Rounds use real
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use ◌*◌
+from RattleFloats.Ieee use Float, binary32, binary64, canonicalize
+use RattleFloats.Ieee as F
+from RattleFloats.Value use HasVal, IsFinite, val
+from RattleIntegers.Integer use pos
+from native.List use get_elem?, length, length-set, set
+use reals.Rational.Rat as Q
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub inverse_rms-loop-i-init {𝓁} : inverse_rms-loop-i-init-goal {𝓁}
+inverse_rms-loop-i-init known =
+    (omega, sum_begins known.args.x.now _ (zero_is _ zero_float known.new-sum.ensures.value zero_val))
+
+pub inverse_rms-loop-i-preserved {𝓁} : inverse_rms-loop-i-preserved-goal {𝓁}
+inverse_rms-loop-i-preserved known =
+    let xs = known.args.x.now in
+    let i = known.loop-i.i in
+    let x = known.element-x.value in
+    let (_, few, finite, _, _, _) = known.requires in
+    let own = finite i x known.element-x.is in
+    let held = known.ranges-x.value.0 in
+    let len = known.len.ensures.value in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, len) in
+    let wide = wide_is x known.cast-wide.result held own known.cast-wide.ensures.value in
+    subst (λ n. (n ≤ length xs) × IsSoFar xs n known.sum.result) (sym known.i.is)
+      (more,
+        sum_next xs i x known.loop-i.sum known.cast-wide.result known.square.result known.sum.result known.element-x.is
+          held own (omega only (more, few)) known.loop-i.invariant.1 wide
+          (known.square.is ∙ λ j. F.mul binary64 (known.new.ensures.value j) (known.new-2.ensures.value j)) known.sum.is)
+
+pub inverse_rms-returns {𝓁} : inverse_rms-returns-goal {𝓁}
+inverse_rms-returns known =
+    let xs = known.args.x.now in
+    let eps = known.args.eps in
+    let row = known.requires in
+    let (_, few, finite, eps_own, _, _) = row in
+    let all : AllHeld xs = λ i x at. ((known.ranges.x-items i x at).0, finite i x at) in
+    let done : known.loop-i.i ≡ length xs =
+      at_end_of _ _ known.loop-i.invariant.0 (grind only (known.loop-i-test.is, known.len.ensures.value)) in
+    let sum = subst (λ n. IsSoFar xs n known.loop-i.sum) done known.loop-i.invariant.1 in
+    let e = wide_is eps known.cast-floor.result known.ranges.eps.0 eps_own known.cast-floor.ensures.value in
+    let e_is = known.new-4.ensures.value ∙ e in
+    let n_is = count_is (length xs) known.new-3.result few
+      (known.new-3.ensures.value ∙ ap (λ n. canonicalize (F.of_int binary64 (pos n))) known.len-2.ensures.value) in
+    let found = inverse_is xs eps known.new-5.result known.loop-i.sum known.new-3.result known.new-4.result all
+      known.ranges.eps.0 row sum (subst (λ z. HasVal z Q.𝟙) (sym known.new-5.ensures.value) one_val) n_is
+      (subst (λ z. HasVal z (val eps)) (sym e_is) (eps_own, refl)) in
+    let root : known.sqrt-root.result ≡ F.sqrt binary64 (F.add binary64 (F.div binary64 known.loop-i.sum known.new-3.result) known.new-4.result) =
+      known.sqrt-root.ensures.value
+      ∙ ap (F.sqrt binary64) (known.under.is ∙ ap (λ m. F.add binary64 m known.new-4.result) known.mean.is) in
+    subst (λ r. IsInverse xs eps (F.div binary64 known.new-5.result r)) (sym root) found
+
+pub rms_norm-loop-i-preserved {𝓁} : rms_norm-loop-i-preserved-goal {𝓁}
+rms_norm-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let xs = known.args.x.now in
+    let eps = known.args.eps in
+    let x = known.element-x.value in
+    let y = known.from_bits-y.result in
+    let c = known.inverse_rms-scale.result in
+    let own = known.requires.row.2 i x known.element-x.is in
+    let P : ℕ → Float → Type 0 =
+      λ j y. (x : Float) → get_elem? xs j ≡ some x → Near (relative (length xs)) absolute (normal xs eps x) y in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    let found = element_near xs eps x c i known.requires.row known.element-x.is own known.inverse_rms-scale.ensures.value in
+    let wide = wide_is x known.cast-wide.result known.ranges-x.value.0 own known.cast-wide.ensures.value in
+    let bits : canonicalize y ≡ F.rounded binary32 (F.mul binary64 x c) =
+      ap canonicalize known.from_bits-y.ensures.value
+      ∙ known.to_bits.ensures.value
+      ∙ known.cast-nearest.ensures.value
+      ∙ ap (F.rounded binary32) (known.product.is ∙ ap (λ w. F.mul binary64 w c) (known.new.ensures.value ∙ wide)) in
+    let good = subst (Near (relative (length xs)) absolute (normal xs eps x)) (sym (same_finite y _ bits found.0)) found in
+    let this : P i y = λ x' at.
+      subst (λ x. Near (relative (length xs)) absolute (normal xs eps x) y) (same_element xs i x x' known.element-x.is at) good in
+    subst
+      (λ n. (n ≤ length xs) × (length (set known.loop-i.y i y) ≡ length xs) × Filled P n (set known.loop-i.y i y))
+      (sym known.i.is)
+      (more, length-set known.loop-i.y i y ∙ before.1, filled_next P known.loop-i.y i y before.2 this)
+
+pub rms_norm-returns {𝓁} : rms_norm-returns-goal {𝓁}
+rms_norm-returns known =
+    let before = known.loop-i.invariant in
+    let xs = known.args.x.now in
+    let eps = known.args.eps in
+    let P : ℕ → Float → Type 0 =
+      λ j y. (x : Float) → get_elem? xs j ≡ some x → Near (relative (length xs)) absolute (normal xs eps x) y in
+    let done : length known.loop-i.y ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    subst (EachNormal xs eps) (sym known.end-y)
+      (before.1, λ j x y at out. all_filled P known.loop-i.y _ done before.2 j y out x at)
+
+pub main-rms_norm-requires-clause-row {𝓁} : main-rms_norm-requires-clause-row-goal {𝓁}
+main-rms_norm-requires-clause-row known = three
+
+-- ---- Upstream's own steps
+
+pub inverse_rms_f32-loop-i-init {𝓁} : inverse_rms_f32-loop-i-init-goal {𝓁}
+inverse_rms_f32-loop-i-init known =
+    (omega, sum_begins_f32 known.args.x.now _ (zero_is _ zero_float known.new-sum.ensures.value zero_val))
+
+pub inverse_rms_f32-loop-i-preserved {𝓁} : inverse_rms_f32-loop-i-preserved-goal {𝓁}
+inverse_rms_f32-loop-i-preserved known =
+    let xs = known.args.x.now in
+    let i = known.loop-i.i in
+    let x = known.element-x.value in
+    let (_, few, finite, small, _, _, _, _) = known.requires in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    subst (λ n. (n ≤ length xs) × IsSoFarF32 xs n known.sum.result) (sym known.i.is)
+      (more,
+        sum_next_f32 xs i x known.loop-i.sum known.new.result known.square.result known.cast-wide.result known.sum.result
+          known.element-x.is (finite i x known.element-x.is) (small i x known.element-x.is)
+          (omega only (more, few)) known.loop-i.invariant.1 known.new.ensures.value
+          (known.square.is
+            ∙ ap (F.mul binary32 known.new.result)
+                (known.new-2.ensures.value ∙ sym known.new.ensures.value))
+          known.cast-wide.ensures.value known.sum.is)
+
+pub inverse_rms_f32-returns {𝓁} : inverse_rms_f32-returns-goal {𝓁}
+inverse_rms_f32-returns known =
+    let xs = known.args.x.now in
+    let eps = known.args.eps in
+    let row = known.requires in
+    let (_, few, _, _, eps_own, _, _, _) = row in
+    let done : known.loop-i.i ≡ length xs =
+      at_end_of _ _ known.loop-i.invariant.0 (grind only (known.loop-i-test.is, known.len.ensures.value)) in
+    let sum = subst (λ n. IsSoFarF32 xs n known.loop-i.sum) done known.loop-i.invariant.1 in
+    let n = known.new-3.result in
+    let n_is = count_is (length xs) n few
+      (known.new-3.ensures.value ∙ ap (λ n. canonicalize (F.of_int binary64 (pos n))) known.len-2.ensures.value) in
+    let found = inverse_is_f32 xs eps known.new-5.result known.loop-i.sum n row sum
+      (subst (λ z. HasVal z Q.𝟙) (sym known.new-5.ensures.value) one_val) n_is in
+    let root : known.sqrt-root.result
+        ≡ F.sqrt binary32 (F.add binary32 (F.rounded binary32 (F.div binary64 known.loop-i.sum n)) eps) =
+      known.sqrt-root.ensures.value
+      ∙ ap (F.sqrt binary32)
+          (known.under.is
+            ∙ λ j. F.add binary32 ((known.cast-mean.ensures.value ∙ ap (F.rounded binary32) known.quotient.is) j)
+                ((known.new-4.ensures.value ∙ canonicalize_finite eps eps_own) j)) in
+    subst (λ r. IsInverseF32 xs eps (F.div binary32 known.new-5.result r)) (sym root) found
+
+pub rms_norm_f32-loop-i-preserved {𝓁} : rms_norm_f32-loop-i-preserved-goal {𝓁}
+rms_norm_f32-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let xs = known.args.x.now in
+    let eps = known.args.eps in
+    let x = known.element-x.value in
+    let y = known.from_bits-y.result in
+    let c = known.inverse_rms_f32-scale.result in
+    let own = known.requires.row.2 i x known.element-x.is in
+    let P : ℕ → Float → Type 0 = λ j y. (x : Float) → get_elem? xs j ≡ some x → Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x) y in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    let found = element_near_f32 xs eps x c i known.requires.row known.element-x.is own known.inverse_rms_f32-scale.ensures.value in
+    let bits : canonicalize y ≡ F.mul binary32 x c =
+      ap canonicalize known.from_bits-y.ensures.value
+      ∙ known.to_bits.ensures.value
+      ∙ known.product.is
+      ∙ ap (λ w. F.mul binary32 w c) (known.new.ensures.value ∙ canonicalize_finite x own) in
+    let good = subst (Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x)) (sym (same_finite y _ bits found.0)) found in
+    let this : P i y = λ x' at. subst (λ x. Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x) y) (same_element xs i x x' known.element-x.is at) good in
+    subst
+      (λ n. (n ≤ length xs) × (length (set known.loop-i.y i y) ≡ length xs) × Filled P n (set known.loop-i.y i y))
+      (sym known.i.is)
+      (more, length-set known.loop-i.y i y ∙ before.1, filled_next P known.loop-i.y i y before.2 this)
+
+pub rms_norm_f32-returns {𝓁} : rms_norm_f32-returns-goal {𝓁}
+rms_norm_f32-returns known =
+    let before = known.loop-i.invariant in
+    let xs = known.args.x.now in
+    let eps = known.args.eps in
+    let P : ℕ → Float → Type 0 =
+      λ j y. (x : Float) → get_elem? xs j ≡ some x → Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x) y in
+    let done : length known.loop-i.y ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    subst (EachNormalF32 xs eps) (sym known.end-y)
+      (before.1, λ j x y at out. all_filled P known.loop-i.y _ done before.2 j y out x at)
+
+pub rms_norm_in_place_f32-loop-i-preserved {𝓁} : rms_norm_in_place_f32-loop-i-preserved-goal {𝓁}
+rms_norm_in_place_f32-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let xs = known.args.y.old in
+    let eps = known.args.eps in
+    let x = known.element-y.value in
+    let y = known.from_bits-y.result in
+    let c = known.inverse_rms_f32-scale.result in
+    let at_x : get_elem? xs i ≡ some x = sym (before.3 i omega) ∙ known.element-y.is in
+    let own = known.requires.2 i x at_x in
+    let P : ℕ → Float → Type 0 = λ j y. (x : Float) → get_elem? xs j ≡ some x → Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x) y in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value, before.1) in
+    let found = element_near_f32 xs eps x c i known.requires at_x own known.inverse_rms_f32-scale.ensures.value in
+    let bits : canonicalize y ≡ F.mul binary32 x c =
+      ap canonicalize known.from_bits-y.ensures.value
+      ∙ known.to_bits.ensures.value
+      ∙ known.product.is
+      ∙ ap (λ w. F.mul binary32 w c) (known.new.ensures.value ∙ canonicalize_finite x own) in
+    let good = subst (Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x)) (sym (same_finite y _ bits found.0)) found in
+    let this : P i y = λ x' at. subst (λ x. Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x) y) (same_element xs i x x' at_x at) good in
+    subst
+      (λ n. (n ≤ length xs) × (length (set known.loop-i.y i y) ≡ length xs) × Filled P n (set known.loop-i.y i y)
+        × Untouched n xs (set known.loop-i.y i y))
+      (sym known.i.is)
+      (more, length-set known.loop-i.y i y ∙ before.1, filled_next P known.loop-i.y i y before.2 this,
+        untouched_next i xs known.loop-i.y y before.3)
+
+pub rms_norm_in_place_f32-returns {𝓁} : rms_norm_in_place_f32-returns-goal {𝓁}
+rms_norm_in_place_f32-returns known =
+    let before = known.loop-i.invariant in
+    let xs = known.args.y.old in
+    let eps = known.args.eps in
+    let P : ℕ → Float → Type 0 =
+      λ j y. (x : Float) → get_elem? xs j ≡ some x → Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x) y in
+    let done : length known.loop-i.y ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    subst (EachNormalF32 xs eps) (sym known.end-y)
+      (before.1, λ j x y at out. all_filled P known.loop-i.y _ done before.2 j y out x at)
+
+pub rms_norm_mul_f32-loop-i-preserved {𝓁} : rms_norm_mul_f32-loop-i-preserved-goal {𝓁}
+rms_norm_mul_f32-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let xs = known.args.x.now in
+    let ws = known.args.w.now in
+    let eps = known.args.eps in
+    let x = known.element-x.value in
+    let w = known.element-w.value in
+    let y = known.from_bits-y.result in
+    let c = known.inverse_rms_f32-scale.result in
+    let own = known.requires.row.2 i x known.element-x.is in
+    let (w_own, w_small) = known.requires.weights i w known.element-w.is in
+    let Good : (x w y : Float) → Type 0 =
+      λ x w y. Near (relative_mul (length xs)) (absolute_mul w) (normal xs eps x * real w) y in
+    let P : ℕ → Float → Type 0 = λ j y. (x w : Float) → get_elem? xs j ≡ some x → get_elem? ws j ≡ some w → Good x w y in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    let first = element_near_f32 xs eps x c i known.requires.row known.element-x.is own known.inverse_rms_f32-scale.ensures.value in
+    let found = weighted_near xs eps x w (F.mul binary32 x c) i known.requires.row known.element-x.is w_own w_small first in
+    let bits : canonicalize y ≡ F.mul binary32 (F.mul binary32 x c) w =
+      ap canonicalize known.from_bits-y.ensures.value
+      ∙ known.to_bits.ensures.value
+      ∙ known.product.is
+      ∙ λ j. F.mul binary32
+          ((known.scaled.is ∙ ap (λ w. F.mul binary32 w c) (known.new.ensures.value ∙ canonicalize_finite x own)) j)
+          ((known.new-2.ensures.value ∙ canonicalize_finite w w_own) j) in
+    let good = subst (Good x w) (sym (same_finite y _ bits found.0)) found in
+    let this : P i y = λ x' w' at weight.
+      subst (λ x. Good x w' y) (same_element xs i x x' known.element-x.is at)
+        (subst (λ w. Good x w y) (same_element ws i w w' known.element-w.is weight) good) in
+    subst
+      (λ n. (n ≤ length xs) × (length (set known.loop-i.y i y) ≡ length xs) × Filled P n (set known.loop-i.y i y))
+      (sym known.i.is)
+      (more, length-set known.loop-i.y i y ∙ before.1, filled_next P known.loop-i.y i y before.2 this)
+
+pub rms_norm_mul_f32-returns {𝓁} : rms_norm_mul_f32-returns-goal {𝓁}
+rms_norm_mul_f32-returns known =
+    let before = known.loop-i.invariant in
+    let xs = known.args.x.now in
+    let ws = known.args.w.now in
+    let eps = known.args.eps in
+    let P : ℕ → Float → Type 0 =
+      λ j y. (x w : Float) → get_elem? xs j ≡ some x → get_elem? ws j ≡ some w
+        → Near (relative_mul (length xs)) (absolute_mul w) (normal xs eps x * real w) y in
+    let done : length known.loop-i.y ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    subst (EachWeighted xs ws eps) (sym known.end-y)
+      (before.1, λ j x w y at weight out. all_filled P known.loop-i.y _ done before.2 j y out x w at weight)
+
+pub main-rms_norm_f32-requires-clause-row {𝓁} : main-rms_norm_f32-requires-clause-row-goal {𝓁}
+main-rms_norm_f32-requires-clause-row known = three_f32
+
+pub main-rms_norm_mul_f32-requires-clause-row {𝓁} : main-rms_norm_mul_f32-requires-clause-row-goal {𝓁}
+main-rms_norm_mul_f32-requires-clause-row known = three_f32
+
+pub main-rms_norm_mul_f32-requires-clause-weights {𝓁} : main-rms_norm_mul_f32-requires-clause-weights-goal {𝓁}
+main-rms_norm_mul_f32-requires-clause-weights known = three_weights
+
+pub main-rms_norm_in_place_f32-requires {𝓁} : main-rms_norm_in_place_f32-requires-goal {𝓁}
+main-rms_norm_in_place_f32-requires known = three_f32

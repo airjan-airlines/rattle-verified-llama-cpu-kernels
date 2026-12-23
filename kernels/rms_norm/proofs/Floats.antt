@@ -1,0 +1,108 @@
+-- What the float operations of the kernel give, for the sum.
+from Prim.Native.Nat use ℕ, ◌^◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌, ◌+◌ as ◌+ℕ◌
+from Rattle.rms_norm.crate.proofs.Start use SoFar
+from Rattle.rms_norm.crate.proofs.Sums use Off, Summed, fl_off, sum_start, sum_step, w
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, down, fin, fits, inf, nan, up
+from RattleFloats.Proofs.FloatOps use InRange, abs_val, add_val, mul_val, val-zero
+from RattleFloats.Proofs.Fractions use //_le_iff
+from RattleFloats.Proofs.Rounding use fl_nonneg
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use HasVal, IsFinite, fl, val
+from RattleSep.Proofs.Floats use finite_bounds
+from RattleSep.Proofs.Ieee.Fits use down_pos
+use Prim.Native.Nat as N
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, mul_nonneg, nat-add, nat_mono, ℚ_algebra
+from reals.Solver.Linear use square_nonneg
+from reals.Solver.Order use abs-≤, neg-≤-abs, ≤-abs
+from std.Bool use Bool, false, true
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- The size of a finite f32. Copied from `kernels/silu/proofs/Steps.antt`.
+pub val_small : (x : Float) → T (fits binary32 x) → IsFinite x → abs (val x) ≤ nat (2 ^ 128)
+unfolding val
+val_small (fin s N.zero e) held _ =
+    subst (λ z. abs z ≤ nat (2 ^ 128)) (sym (val-zero s e)) (abs-≤ ℚ_algebra _ _ (//_nonneg (2 ^ 128) 1)
+      (lin (//_nonneg (2 ^ 128) 1) (reify atom) unfold follows in tt))
+val_small (fin s (N.suc m) e) held _ =
+    let (_, _, small) = finite_bounds binary32 s m e held in
+    let size : N.◌*◌ (N.suc m) (up e) // down e ≤ nat (2 ^ 128) =
+      (//_le_iff _ _ (2 ^ 128) 1 (down_pos e) omega).1 (omega only small) in
+    go s _ (//_nonneg _ _) size
+  where
+    go : (s : Bool) (q : ℚ) → 𝟘 ≤ q → q ≤ nat (2 ^ 128) → abs (RattleFloats.Value.signed s q) ≤ nat (2 ^ 128)
+    go false q h k = abs-≤ ℚ_algebra _ _ k (lin (h & k) (reify atom) unfold follows in tt)
+    go true q h k =
+        abs-≤ ℚ_algebra _ _ (lin (h & k) (reify atom) unfold follows in tt)
+          (lin (h & k) (reify atom) unfold follows in tt)
+val_small (inf _) _ never = absurd never
+val_small (nan _ _ _) _ never = absurd never
+
+pub square_small : (q m M : ℚ) → abs q ≤ m → m * m ≡ M → q * q ≤ M
+square_small q m M h e =
+    let u : q ≤ m = lin (h & ≤-abs ℚ_algebra q) (reify atom) unfold follows in tt in
+    let l : neg q ≤ m = lin (h & neg-≤-abs ℚ_algebra q) (reify atom) unfold follows in tt in
+    lin (u ✕ l & e) (reify atom) unfold follows in tt
+
+-- s + t, where t is a square that is near its exact value p
+pub add_next : (α β : ℚ) (k : ℕ) (S p : ℚ) (s t : Float)
+    → (𝟘 ≤ α) × (α ≤ 1 // (2 ^ 24)) × (1 // (2 ^ 1000) ≤ β) × (β ≤ 𝟙)
+    → k <ℕ 2 ^ 20
+    → 𝟘 ≤ S
+    → (𝟘 ≤ p) × (p ≤ nat (2 ^ 256))
+    → SoFar α β k S s
+    → IsFinite t × (𝟘 ≤ val t) × Off (α * p + β) (val t) p
+    → SoFar α β (k +ℕ 1) (S + p) (F.add binary64 s t)
+add_next α β k S p s t (A, A', B, B') few S0 (P0, P) (own, above, most, near) (t_own, t_above, t_near) =
+    let K : 𝟘 ≤ nat k = //_nonneg _ _ in
+    let K' : nat k ≤ nat (2 ^ 20) = nat_mono _ _ (omega only few) in
+    let next : nat (k +ℕ 1) ≡ nat k + 𝟙 = nat-add k 1 in
+    let up : S ≤ nat (2 ^ 276) = big (nat k) S K' most in
+    let sum : val s + val t ≤ nat (2 ^ 280) = sizes α β (nat k) S p (val s) (val t) A A' B B' K K' S0 P0 P up near.0 t_near.0 in
+    let nonneg : 𝟘 ≤ val s + val t = lin (above & t_above) (reify atom) unfold follows in tt in
+    let range : InRange binary64 (val s + val t) =
+      (lin nonneg (reify atom) unfold follows in tt, lin sum (reify atom) unfold follows in tt) in
+    let (finite, value) = add_val binary64 s t own t_own range in
+    (finite, subst (λ z. 𝟘 ≤ z) (sym value) (fl_nonneg binary64 _ nonneg),
+      lin (most & P & next & multiple (nat (2 ^ 256)) next) (reify atom) unfold follows in tt,
+      subst (λ n. Summed α β n (val (F.add binary64 s t)) (S + p)) (sym next)
+        (sum_step α β (nat k) (val s) S (val t) p _ A A' B K K' S0 P0 near t_near
+          (subst (λ z. Off (1 // (2 ^ 53) * (val s + val t) + 1 // (2 ^ 1075)) z (val s + val t)) (sym value)
+            (fl_off binary64 _ nonneg))))
+  where
+    big : (k S : ℚ) → k ≤ nat (2 ^ 20) → S ≤ k * nat (2 ^ 256) → S ≤ nat (2 ^ 276)
+    big k S h l = lin (h & l) (reify atom) unfold follows in tt
+
+    sizes : (α β k S p s t : ℚ)
+        → 𝟘 ≤ α → α ≤ 1 // (2 ^ 24) → 1 // (2 ^ 1000) ≤ β → β ≤ 𝟙 → 𝟘 ≤ k → k ≤ nat (2 ^ 20)
+        → 𝟘 ≤ S → 𝟘 ≤ p → p ≤ nat (2 ^ 256) → S ≤ nat (2 ^ 276)
+        → s ≤ S + ((k * w + α) * S + k * (nat 2 * β))
+        → t ≤ p + (α * p + β)
+        → s + t ≤ nat (2 ^ 280)
+    sizes α β k S p s t A A' B B' K K' S0 P0 P up h l =
+        lin (h & l & up & P & P0 & S0 & K' ✕ S0 & A' ✕ S0 & A' ✕ P0 & B' ✕ K & K' & B') (reify atom) unfold follows in tt
+
+-- The empty sum
+pub nothing_yet : (α β : ℚ) (s : Float) → HasVal s 𝟘 → SoFar α β 0 𝟘 s
+nothing_yet α β s (own, value) =
+    (own, lin value (reify atom) unfold follows in tt, mul_nonneg _ _ (//_nonneg 0 1) (//_nonneg (2 ^ 256) 1),
+      subst (λ z. Summed α β 𝟘 z 𝟘) (sym value) (sum_start α β))
+
+-- The square of an f32 in f64. (It is exact, but this needs only that it is near.)
+pub square_near : (x : Float)
+    → T (fits binary32 x)
+    → IsFinite x
+    → IsFinite (F.mul binary64 x x) × (𝟘 ≤ val (F.mul binary64 x x))
+      × Off (1 // (2 ^ 53) * (val x * val x) + 1 // (2 ^ 1000)) (val (F.mul binary64 x x)) (val x * val x)
+square_near x held own =
+    let nonneg = square_nonneg ℚ_algebra (val x) in
+    let small = square_small (val x) (nat (2 ^ 128)) (nat (2 ^ 256)) (val_small x held own) (ring (reify atom) unfold alike in tt) in
+    let range : InRange binary64 (val x * val x) =
+      (lin nonneg (reify atom) unfold follows in tt, lin small (reify atom) unfold follows in tt) in
+    let (finite, value) = mul_val binary64 x x own own range in
+    let off = fl_off binary64 _ nonneg in
+    (finite, subst (λ z. 𝟘 ≤ z) (sym value) (fl_nonneg binary64 _ nonneg),
+      subst (λ z. Off (1 // (2 ^ 53) * (val x * val x) + 1 // (2 ^ 1000)) z (val x * val x)) (sym value)
+        (lin (off.0) (reify atom) unfold follows in tt, lin (off.1) (reify atom) unfold follows in tt))

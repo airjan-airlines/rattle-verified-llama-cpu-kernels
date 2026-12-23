@@ -1,0 +1,364 @@
+-- What the specs refuse, and that what they ask for can be met. No goal of the code uses this file.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.softmax.crate.proofs.Powers use one_is, zero_is
+from Rattle.softmax.crate.proofs.Rows use sums_to_one
+from Rattle.softmax.specs use
+    AreScores, GivesNans, HasNone, IsScore, IsSoftmax, Row, absolute, longest, relative, softmax, sum, weight
+from Rattle.softmax.specs.Steps use one, plus_zero
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, canonicalize, fin, inf, is_nan, nan
+from RattleFloats.Proofs.Real use of_abs_le, rat_mono
+from RattleFloats.Rounds use real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, to_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite
+from RattleIntegers.Integer use pos
+from native.List use get_elem?, length, replicate
+use reals.Analysis.Exp as Exp
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, inv, neg, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Field.FieldLaws use mul-inv
+from reals.Field.Size use mul_cancel, whole_mono, whole_nonneg, ≤±_self
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use ℚ_algebra
+use reals.Solver.Order as Ord
+from std.Bool use false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The bound at real sizes
+
+pub at_4096 : Q.◌≤◌ (relative 4096) (23848 // (10 ^ 11))
+unfolding Q.computes
+at_4096 = tt
+
+pub at_131072 : Q.◌≤◌ (relative 131072) (23854 // (10 ^ 11))
+unfolding Q.computes
+at_131072 = tt
+
+pub at_longest : Q.◌≤◌ (relative longest) (24594 // (10 ^ 11))
+unfolding Q.computes
+at_longest = tt
+
+-- Longer rows have a larger bound.
+pub relative_grows : (m n : ℕ) → m ≤ℕ n → Q.◌≤◌ (relative m) (relative n)
+relative_grows m n h =
+    S.lin (reals.Rational.RatLaws.nat_mono m n h) (reify S.atom) unfold S.follows in tt
+
+-- No result can be off by more than 2^-20, at any length allowed.
+loosely : (n : ℕ) (v : ℝ) (y : Float)
+    → n ≤ℕ longest
+    → 𝟘 ≤ v
+    → v ≤ 𝟙
+    → abs (real y - v) ≤ rat (relative n) * v + rat absolute
+    → (real y ≤ v + rat (1 // (2 ^ 20))) × (v ≤ real y + rat (1 // (2 ^ 20)))
+loosely n v y few V0 V1 h =
+    let (p, q) = of_abs_le _ _ h in
+    go (real y) v _ _ V0 V1 p q
+      (rat_mono (relative n) (1 // (2 ^ 21)) (reals.Rational.RatLaws.≤_trans _ _ _ (relative_grows n longest few) most))
+      (rat_mono absolute (1 // (2 ^ 21)) unfold Q.computes in tt)
+  where
+    most : Q.◌≤◌ (relative longest) (1 // (2 ^ 21))
+    most = unfold Q.computes in tt
+
+    go : (y v c a : ℝ) → 𝟘 ≤ v → v ≤ 𝟙 → neg (c * v + a) ≤ y - v → y - v ≤ c * v + a
+        → c ≤ rat (1 // (2 ^ 21)) → a ≤ rat (1 // (2 ^ 21))
+        → (y ≤ v + rat (1 // (2 ^ 20))) × (v ≤ y + rat (1 // (2 ^ 20)))
+    go y v c a V0 V1 p q C A =
+        (lin (V0 & V1 & p & q & A & C ✕ V0) (reify atom) unfold follows in tt,
+          lin (V0 & V1 & p & q & A & C ✕ V0) (reify atom) unfold follows in tt)
+
+-- ---- Refused in every row that has a softmax, of any length and any entries
+
+zeros_sum : (n : ℕ) → sum real (replicate n plus_zero) ≡ 𝟘
+unfolding rat replicate
+zeros_sum zero = refl
+zeros_sum (suc n) = plus (real plus_zero) _ (ap rat zero_is) (zeros_sum n)
+  where
+    plus : (a b : ℝ) → a ≡ 𝟘 → b ≡ 𝟘 → a + b ≡ 𝟘
+    plus a b e d = to_≡ (lin (of_≡ e & of_≡ d) (reify atom) unfold follows in tt)
+
+-- All zeros
+pub refuses_zeros : (xs : List Float) → Row xs → ¬ IsSoftmax xs (replicate (length xs) plus_zero)
+refuses_zeros xs row h =
+    let it = sums_to_one xs _ h row in
+    let (p, _) = of_abs_le _ _ it in
+    let small = rat_mono (relative (length xs)) (1 // (2 ^ 21))
+      (reals.Rational.RatLaws.≤_trans _ _ _ (relative_grows _ longest row.0) unfold Q.computes in tt) in
+    go _ _ (whole (length xs)) _ (zeros_sum (length xs)) p small (whole_mono ℝ _ longest row.0) (whole_nonneg ℝ (length xs))
+      (ap rat {y = 1 // (2 ^ 148)} refl)
+  where
+    go : (s c n a : ℝ) → s ≡ 𝟘 → neg (c + n * a) ≤ s - 𝟙 → c ≤ rat (1 // (2 ^ 21)) → n ≤ whole longest → 𝟘 ≤ n
+        → a ≡ rat (1 // (2 ^ 148)) → ⊥
+    go s c n a e p C N1 N0 is = lin (of_≡ e & p & C & N1 & multiple n (of_≡ is)) (reify atom) unfold follows in tt
+
+-- A NaN or an infinity anywhere
+pub refuses_not_finite : (xs ys : List Float) (i : ℕ) (y : Float)
+    → Row xs → get_elem? ys i ≡ some y → ¬ IsFinite y → ¬ IsSoftmax xs ys
+refuses_not_finite xs ys i y row out bad h =
+    let (x, at) = has_some xs i (omega only (at_bound ys i out, h.0)) in bad (h.1 row i x y at out).0
+
+-- Any other length, such as with the last element dropped
+pub refuses_length : (xs ys : List Float) → ¬ (length ys ≡ length xs) → ¬ IsSoftmax xs ys
+refuses_length xs ys differs h = differs h.0
+
+-- Weight given to a masked entry, however little, and also -0
+pub refuses_leak : (xs ys : List Float) (i : ℕ) (y : Float)
+    → Row xs → get_elem? xs i ≡ some (inf true) → get_elem? ys i ≡ some y → ¬ (y ≡ plus_zero) → ¬ IsSoftmax xs ys
+refuses_leak xs ys i y row at out other h = other ((h.1 row i (inf true) y at out).4 refl)
+
+-- A number in a row with a NaN
+pub refuses_hidden_nan : (xs ys : List Float) (i k : ℕ) (x y : Float)
+    → get_elem? xs i ≡ some x → is_nan x ≡ true → get_elem? ys k ≡ some y → is_nan y ≡ false → ¬ GivesNans xs ys
+refuses_hidden_nan xs ys i k x y at bad out number h =
+    false≢true (sym number ∙ h (inl (i, x, at, inl bad)) k y out)
+
+-- ---- Refused in small rows
+
+two : Float
+two = fin false 1 (pos 1)
+
+weights : (weight one ≡ Exp.exp 𝟙) × (weight plus_zero ≡ 𝟙) × (weight (inf true) ≡ 𝟘)
+unfolding weight
+weights = (ap Exp.exp (ap rat one_is), ap Exp.exp (ap rat zero_is) ∙ Exp.exp-zero, refl)
+
+-- e is from 2 to 3.
+e_between : (𝟙 + 𝟙 ≤ Exp.exp (𝟙 {R = ℝ})) × (Exp.exp (𝟙 {R = ℝ}) ≤ 𝟙 + 𝟙 + 𝟙)
+e_between = (Exp.exp_lower 𝟙, go _ (Exp.exp_upper 𝟙 (≤±_self 𝟙 (above 𝟙 refl))))
+  where
+    above : (x : ℝ) → x ≡ 𝟙 → 𝟘 ≤ x
+    above x e = lin (of_≡ e) (reify atom) unfold follows in tt
+
+    go : (e : ℝ) → e ≤ 𝟙 + 𝟙 + 𝟙 * 𝟙 → e ≤ 𝟙 + 𝟙 + 𝟙
+    go e h = lin h (reify atom) unfold follows in tt
+
+-- [1, 0, -∞], whose softmax is e / (e + 1), 1 / (e + 1), 0
+abbrev pub example : List Float
+example = one ∷ plus_zero ∷ inf true ∷ []
+
+pub example_row : Row example
+example_row = (omega, allowed, (0, one, refl, tt))
+  where
+    allowed : (i : ℕ) (x : Float) → get_elem? example i ≡ some x → IsFinite x ⊎ (x ≡ inf true)
+    allowed zero x at = let is : one ≡ x = grind only at in inl (subst IsFinite is tt)
+    allowed (suc zero) x at = let is : plus_zero ≡ x = grind only at in inl (subst IsFinite is tt)
+    allowed (suc (suc zero)) x at = let is : inf true ≡ x = grind only at in inr (sym is)
+    allowed (suc (suc (suc _))) x never = absurd (grind only never)
+
+-- The larger entry has from 2/3 to 3/4, and the smaller from 1/4 to 1/3.
+shares : (row : Row example)
+    → (rat (2 // 3) ≤ softmax example row one) × (softmax example row one ≤ rat (3 // 4))
+      × (rat (1 // 4) ≤ softmax example row plus_zero) × (softmax example row plus_zero ≤ rat (1 // 3))
+unfolding softmax
+shares row =
+    go (Exp.exp 𝟙) (weight one) (weight plus_zero) (weight (inf true)) _ e_between weights.0 weights.1 weights.2 (mul-inv _ _)
+  where
+    go : (e a b c i : ℝ) → (𝟙 + 𝟙 ≤ e) × (e ≤ 𝟙 + 𝟙 + 𝟙) → a ≡ e → b ≡ 𝟙 → c ≡ 𝟘
+        → (a + (b + (c + 𝟘))) * i ≡ 𝟙
+        → (rat (2 // 3) ≤ a * i) × (a * i ≤ rat (3 // 4)) × (rat (1 // 4) ≤ b * i) × (b * i ≤ rat (1 // 3))
+    go e a b c i (E2, E3) ae b1 c0 is =
+        let all : e * i + i ≡ 𝟙 = to_≡ (lin (of_≡ is & multiple i (of_≡ ae) & multiple i (of_≡ b1) & multiple i (of_≡ c0)) (reify atom)
+          unfold follows in tt) in
+        let I : 𝟘 ≤ i = mul_cancel (e + 𝟙) _ _ (lin E2 (reify atom) unfold follows in tt) (lin (of_≡ all) (reify atom) unfold follows in tt) in
+        let u = I ✕ E2 in
+        let v = I ✕ E3 in
+        let m = multiple i (of_≡ ae) in
+        let k = multiple i (of_≡ b1) in
+        (lin (of_≡ all & u & m) (reify atom) unfold follows in tt, lin (of_≡ all & v & m) (reify atom) unfold follows in tt,
+          lin (of_≡ all & v & k) (reify atom) unfold follows in tt, lin (of_≡ all & u & k) (reify atom) unfold follows in tt)
+
+-- All that is accepted for the example, to three digits
+pub first_result : (ys : List Float) (y : Float) → IsSoftmax example ys → get_elem? ys 0 ≡ some y
+    → (rat (666 // 1000) ≤ real y) × (real y ≤ rat (751 // 1000))
+first_result ys y h out =
+    let (low, high, _, _) = shares example_row in
+    let near = loosely 3 _ y omega (up _ low) (down _ high) ((h.1 example_row 0 one y refl out).3) in
+    go _ _ low high near
+  where
+    up : (v : ℝ) → rat (2 // 3) ≤ v → 𝟘 ≤ v
+    up v h = lin h (reify atom) unfold follows in tt
+
+    down : (v : ℝ) → v ≤ rat (3 // 4) → v ≤ 𝟙
+    down v h = lin h (reify atom) unfold follows in tt
+
+    go : (y v : ℝ) → rat (2 // 3) ≤ v → v ≤ rat (3 // 4)
+        → (y ≤ v + rat (1 // (2 ^ 20))) × (v ≤ y + rat (1 // (2 ^ 20)))
+        → (rat (666 // 1000) ≤ y) × (y ≤ rat (751 // 1000))
+    go y v h k n = (lin (h & n) (reify atom) unfold follows in tt, lin (k & n) (reify atom) unfold follows in tt)
+
+pub second_result : (ys : List Float) (y : Float) → IsSoftmax example ys → get_elem? ys 1 ≡ some y
+    → (rat (249 // 1000) ≤ real y) × (real y ≤ rat (334 // 1000))
+second_result ys y h out =
+    let (_, _, low, high) = shares example_row in
+    let near = loosely 3 _ y omega (up _ low) (down _ high) ((h.1 example_row 1 plus_zero y refl out).3) in
+    go _ _ low high near
+  where
+    up : (v : ℝ) → rat (1 // 4) ≤ v → 𝟘 ≤ v
+    up v h = lin h (reify atom) unfold follows in tt
+
+    down : (v : ℝ) → v ≤ rat (1 // 3) → v ≤ 𝟙
+    down v h = lin h (reify atom) unfold follows in tt
+
+    go : (y v : ℝ) → rat (1 // 4) ≤ v → v ≤ rat (1 // 3)
+        → (y ≤ v + rat (1 // (2 ^ 20))) × (v ≤ y + rat (1 // (2 ^ 20)))
+        → (rat (249 // 1000) ≤ y) × (y ≤ rat (334 // 1000))
+    go y v h k n = (lin (h & n) (reify atom) unfold follows in tt, lin (k & n) (reify atom) unfold follows in tt)
+
+-- The largest entry's result as 1: no division by the sum, or a sum that leaves the other entry out
+pub refuses_undivided : (others : List Float) → ¬ IsSoftmax example (one ∷ others)
+refuses_undivided others h =
+    go _ (first_result (one ∷ others) one h refl).1 (ap rat one_is)
+  where
+    go : (y : ℝ) → y ≤ rat (751 // 1000) → y ≡ 𝟙 → ⊥
+    go y h e = lin (h & of_≡ e) (reify atom) unfold follows in tt
+
+-- 1/2 or less for the largest entry: the wrong sign gives 1 / (1 + e), and a sum started at 1 gives e / (2 e + 1).
+pub refuses_low : (y : Float) (others : List Float) → real y ≤ rat (1 // 2) → ¬ IsSoftmax example (y ∷ others)
+refuses_low y others small h = go _ (first_result (y ∷ others) y h refl).0 small
+  where
+    go : (y : ℝ) → rat (666 // 1000) ≤ y → y ≤ rat (1 // 2) → ⊥
+    go y h k = lin (h & k) (reify atom) unfold follows in tt
+
+-- An entry that kept its old 0
+pub refuses_unwritten : (y : Float) (others : List Float) → ¬ IsSoftmax example (y ∷ plus_zero ∷ others)
+refuses_unwritten y others h = go _ (second_result (y ∷ plus_zero ∷ others) plus_zero h refl).0 (ap rat zero_is)
+  where
+    go : (y : ℝ) → rat (249 // 1000) ≤ y → y ≡ 𝟘 → ⊥
+    go y h e = lin (h & of_≡ e) (reify atom) unfold follows in tt
+
+-- The good results, each one place early
+pub refuses_shifted : (a b c : Float) → IsSoftmax example (a ∷ b ∷ c ∷ []) → ¬ IsSoftmax example (b ∷ c ∷ a ∷ [])
+refuses_shifted a b c good h = go _ (second_result (a ∷ b ∷ c ∷ []) b good refl).1 (first_result (b ∷ c ∷ a ∷ []) b h refl).0
+  where
+    go : (y : ℝ) → y ≤ rat (334 // 1000) → rat (666 // 1000) ≤ y → ⊥
+    go y h k = lin (h & k) (reify atom) unfold follows in tt
+
+-- ---- What the premises ask for can be met
+
+-- Any finite numbers, of any signs and sizes, from one of them up to the limit
+pub finite_row : (x : Float) (rest : List Float)
+    → suc (length rest) ≤ℕ longest
+    → ((i : ℕ) (v : Float) → get_elem? (x ∷ rest) i ≡ some v → IsFinite v)
+    → Row (x ∷ rest)
+finite_row x rest few all = (few, λ i v at. inl (all i v at), (0, x, refl, all 0 x refl))
+
+abbrev Bad : List Float → Type 0
+Bad xs = (i : ℕ) × (x : Float) × (get_elem? xs i ≡ some x) × ((is_nan x ≡ true) ⊎ (x ≡ inf false))
+
+abbrev Allowed : List Float → Type 0
+Allowed xs = (i : ℕ) (x : Float) → get_elem? xs i ≡ some x → IsFinite x ⊎ (x ≡ inf true)
+
+abbrev Fine : List Float → Type 0
+Fine xs = Allowed xs × ((i : ℕ) × (x : Float) × (get_elem? xs i ≡ some x) × IsFinite x)
+
+abbrev Masked : List Float → Type 0
+Masked xs = (i : ℕ) (x : Float) → get_elem? xs i ≡ some x → x ≡ inf true
+
+each : (P : Float → Type 0) (x : Float) (xs : List Float)
+    → P x
+    → ((i : ℕ) (v : Float) → get_elem? xs i ≡ some v → P v)
+    → (i : ℕ) (v : Float) → get_elem? (x ∷ xs) i ≡ some v → P v
+each P x xs here rest zero v at = let is : x ≡ v = grind only at in subst P is here
+each P x xs here rest (suc i) v at = rest i v at
+
+sort : (xs : List Float) → (Bad xs ⊎ Fine xs) ⊎ Masked xs
+sort [] = inr (λ i x never. absurd (grind only never))
+sort (nan s q p ∷ xs) = inl (inl (0, nan s q p, refl, inl refl))
+sort (inf false ∷ xs) = inl (inl (0, inf false, refl, inr refl))
+sort (inf true ∷ xs) = go (sort xs)
+  where
+    go : (Bad xs ⊎ Fine xs) ⊎ Masked xs → (Bad (inf true ∷ xs) ⊎ Fine (inf true ∷ xs)) ⊎ Masked (inf true ∷ xs)
+    go (inl (inl (i, x, at, bad))) = inl (inl (suc i, x, at, bad))
+    go (inl (inr (all, (i, x, at, ok)))) =
+        inl (inr (each (λ x. IsFinite x ⊎ (x ≡ inf true)) (inf true) xs (inr refl) all, (suc i, x, at, ok)))
+    go (inr all) = inr (each (λ x. x ≡ inf true) (inf true) xs refl all)
+sort (fin s e m ∷ xs) = go (sort xs)
+  where
+    P : Float → Type 0
+    P x = IsFinite x ⊎ (x ≡ inf true)
+
+    go : (Bad xs ⊎ Fine xs) ⊎ Masked xs → (Bad (fin s e m ∷ xs) ⊎ Fine (fin s e m ∷ xs)) ⊎ Masked (fin s e m ∷ xs)
+    go (inl (inl (i, x, at, bad))) = inl (inl (suc i, x, at, bad))
+    go (inl (inr (all, _))) = inl (inr (each P (fin s e m) xs (inl tt) all, (0, fin s e m, refl, tt)))
+    go (inr all) = inl (inr (each P (fin s e m) xs (inl tt) (λ i v at. inr (all i v at)), (0, fin s e m, refl, tt)))
+
+-- Every row from one entry up to the limit is of one of the two kinds, so the contract says what comes out.
+pub covers : (xs : List Float) → 0 <ℕ length xs → length xs ≤ℕ longest → Row xs ⊎ HasNone xs
+covers xs some_there few = go (sort xs)
+  where
+    go : (Bad xs ⊎ Fine xs) ⊎ Masked xs → Row xs ⊎ HasNone xs
+    go (inl (inl bad)) = inr (inl bad)
+    go (inl (inr (allowed, finite))) = inl (few, allowed, finite)
+    go (inr masked) = inr (inr masked)
+
+-- And of no more than one of them
+pub not_both : (xs : List Float) → Row xs → ¬ HasNone xs
+not_both xs row (inl (i, x, at, bad)) = no x (row.1 i x at) bad
+  where
+    no : (x : Float) → IsFinite x ⊎ (x ≡ inf true) → (is_nan x ≡ true) ⊎ (x ≡ inf false) → ⊥
+    no (nan _ _ _) (inl k) _ = absurd k
+    no (nan _ _ _) (inr e) _ = absurd (grind only e)
+    no (inf _) (inl k) _ = absurd k
+    no (inf s) (inr e) (inl k) = false≢true k
+    no (inf s) (inr e) (inr k) = absurd (grind only (e, k))
+    no (fin _ _ _) _ (inl k) = false≢true k
+    no (fin _ _ _) _ (inr k) = absurd (grind only k)
+not_both xs (_, _, (i, x, at, ok)) (inr all) = subst IsFinite (all i x at) ok
+
+-- ---- Scores: what the mask does
+
+-- A mask of -∞ gives a score of -∞, whatever the entry, if its product with the scale is finite.
+pub mask_hides : (scale x w : Float) → IsFinite (F.mul binary32 x scale) → IsScore scale x (inf true) w → w ≡ inf true
+mask_hides scale x w ok h = same w (h ∙ sum_hidden (F.mul binary32 x scale) ok)
+  where
+    sum_hidden : (p : Float) → IsFinite p → F.add binary32 p (inf true) ≡ inf true
+    sum_hidden (nan _ _ _) k = absurd k
+    sum_hidden (inf _) k = absurd k
+    sum_hidden (fin _ _ _) _ = refl
+
+    same : (w : Float) → canonicalize w ≡ inf true → w ≡ inf true
+    same (nan _ _ _) h = absurd (grind only h)
+    same (inf _) h = h
+    same (fin _ _ _) h = h
+
+-- So a score that lets a hidden entry through is refused.
+pub refuses_unmasked : (scale x w : Float) → IsFinite (F.mul binary32 x scale) → IsFinite w → ¬ IsScore scale x (inf true) w
+refuses_unmasked scale x w ok number h = subst IsFinite (mask_hides scale x w ok h) number
+
+-- With products that don't overflow, any mask of -∞ and of numbers that keep the sum finite gives a row that has a
+-- softmax, once one entry is left. So `near` and `one` of `softmax_masked` do say something about such masks.
+pub masked_row : (xs masks ws : List Float) (scale : Float)
+    → length xs ≤ℕ longest
+    → length masks ≡ length xs
+    → AreScores xs masks scale ws
+    → ((i : ℕ) (x m : Float) → get_elem? xs i ≡ some x → get_elem? masks i ≡ some m
+      → IsFinite (F.mul binary32 x scale) × ((m ≡ inf true) ⊎ IsFinite (F.add binary32 (F.mul binary32 x scale) m)))
+    → (i : ℕ) (x m : Float) → get_elem? xs i ≡ some x → get_elem? masks i ≡ some m
+    → IsFinite (F.add binary32 (F.mul binary32 x scale) m)
+    → Row ws
+masked_row xs masks ws scale few same h fine i x m xi mi left =
+    let (w, wi) = has_some ws i (omega only (at_bound xs i xi, h.0)) in
+    (omega only (few, h.0), each_one, (i, w, wi, number w _ (h.1 i x m w xi mi wi) left))
+  where
+    number : (w s : Float) → canonicalize w ≡ s → IsFinite s → IsFinite w
+    number (nan _ _ _) s e k = absurd (subst IsFinite (sym e) k)
+    number (inf _) s e k = subst IsFinite (sym e) k
+    number (fin _ _ _) s e k = tt
+
+    kind : (x m w : Float) → IsFinite (F.mul binary32 x scale) → IsScore scale x m w
+        → (m ≡ inf true) ⊎ IsFinite (F.add binary32 (F.mul binary32 x scale) m)
+        → IsFinite w ⊎ (w ≡ inf true)
+    kind x m w ok h (inl e) = inr (mask_hides scale x w ok (subst (λ m. IsScore scale x m w) e h))
+    kind x m w ok h (inr k) = inl (number w _ h k)
+
+    each_one : (i : ℕ) (w : Float) → get_elem? ws i ≡ some w → IsFinite w ⊎ (w ≡ inf true)
+    each_one i w wi =
+        let (x, xi) = has_some xs i (omega only (at_bound ws i wi, h.0)) in
+        let (m, mi) = has_some masks i (omega only (at_bound ws i wi, h.0, same)) in
+        let (ok, k) = fine i x m xi mi in
+        kind x m w ok (h.1 i x m w xi mi wi) k

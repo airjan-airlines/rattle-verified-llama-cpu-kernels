@@ -1,0 +1,47 @@
+--- ../../third_party/llama.cpp/ggml/src/ggml-cpu/ops.cpp	2026-12-22 03:32:33
++++ llama.cpp/ggml/src/ggml-cpu/ops.cpp	2026-12-22 19:17:18
+@@ -6361,11 +6361,44 @@
+     *cos_theta = cosf(theta) * mscale;
+     *sin_theta = sinf(theta) * mscale;
+ }
++
++// For the experiment: 0 is upstream's table, 1 is exact (f64), 2 is direct f32 products. Positions from gap_at on move by gap.
++extern "C" { int rope_test_mode = 0; float rope_test_gap_at = 1e9f; float rope_test_gap = 0.0f; float rope_test_base = 500000.0f; }
+ 
+ static void ggml_rope_cache_init(
+      float theta_base, float freq_scale, const float * freq_factors, float corr_dims[2], int64_t ne0, float ext_factor, float mscale,
+      float * cache, float sin_sign, float theta_scale) {
+     // ref: https://github.com/jquesnelle/yarn/blob/master/scaled_rope/LlamaYaRNScaledRotaryEmbedding.py
++    if (theta_base >= rope_test_gap_at) theta_base += rope_test_gap;
++    if (rope_test_mode != 0) {
++        // Llama only: no YaRN. rope_test_base is freq_base.
++        GGML_ASSERT(ext_factor == 0.0f && mscale == 1.0f);
++        const int64_t n = ne0;
++        float drifting = theta_base; // positive control, modes 6 to 8: upstream's own error in the angle, times 10, 30 or 100
++        for (int64_t i0 = 0; i0 < n; i0 += 2) {
++            const double f = pow((double) rope_test_base, -(double) i0 / n) * freq_scale / (freq_factors ? (double) freq_factors[i0/2] : 1.0);
++            if (rope_test_mode >= 6) {
++                const double times = rope_test_mode == 6 ? 10 : rope_test_mode == 7 ? 30 : 100;
++                const double exact = (double) theta_base * f, up = (double) (drifting / (freq_factors ? freq_factors[i0/2] : 1.0f)) * freq_scale;
++                cache[i0 + 0] = (float) cos(exact + times * (up - exact));
++                cache[i0 + 1] = (float) sin(exact + times * (up - exact)) * sin_sign;
++                drifting *= theta_scale;
++            } else if (rope_test_mode >= 3) { // exact, then each entry moved by up to one part in 2^23: the noise floor. The mode is the seed.
++                uint32_t h = (uint32_t) theta_base * 2654435761u ^ (uint32_t) (i0 + 1) * 40503u ^ (uint32_t) rope_test_mode * 2246822519u;
++                h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
++                cache[i0 + 0] = (float) (cos((double) theta_base * f) * (1 + ((h & 0xffff) / 32767.5 - 1) * 0x1p-23));
++                cache[i0 + 1] = (float) (sin((double) theta_base * f) * (1 + ((h >> 16) / 32767.5 - 1) * 0x1p-23)) * sin_sign;
++            } else if (rope_test_mode == 1) {
++                cache[i0 + 0] = (float) cos((double) theta_base * f);
++                cache[i0 + 1] = (float) sin((double) theta_base * f) * sin_sign;
++            } else {
++                const float t = theta_base * (float) f;
++                cache[i0 + 0] = cosf(t);
++                cache[i0 + 1] = sinf(t) * sin_sign;
++            }
++        }
++        return;
++    }
+     float theta = theta_base;
+     for (int64_t i0 = 0; i0 < ne0; i0 += 2) {
+         const float ff = freq_factors ? freq_factors[i0/2] : 1.0f;

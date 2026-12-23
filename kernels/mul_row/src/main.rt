@@ -1,0 +1,489 @@
+#![targets("x86_64-linux")]
+
+// Above the marker, this text is written by copy-code.py from the finished kernels.
+
+use std::simd::Simd;
+
+ghost { from native.List use get_or };
+ghost { from RattleFloats.Value use IsFinite, val };
+
+/// llama.cpp's `GGML_FP16_TO_FP32`.
+#[total]
+pub fn f16_to_f32(h: u16) -> f32
+    ensures finite { h / 1024 % 32 < 31 → specs.half.Decodes h result }
+    ensures infinite { h % 32768 ≡ 31744 → specs.half.IsInfinity h result }
+    ensures nan { 31744 < h % 32768 → specs.half.IsNan result }
+{
+    let bits = h as u32;
+    let sign = bits / 32768 * 2147483648;
+    let exponent = bits / 1024 % 32;
+    let fraction = bits % 1024;
+    if exponent == 31 {
+        f32::from_bits(sign + 2139095040 + fraction * 8192)
+    } else if exponent != 0 {
+        f32::from_bits(sign + (exponent + 112) * 8388608 + fraction * 8192)
+    } else {
+        // The factor is 2^-24 or -2^-24, and a fraction below 1024 times that is exact.
+        fraction as f32 * f32::from_bits(sign + 864026624)
+    }
+}
+
+/// The half in bytes `at` and `at + 1`, low byte first.
+#[total]
+pub fn load_half(x: &[u8], at: usize) -> u16
+    requires { at + 2 ≤ length x.now }
+    ensures { result ≡ get_or x.now at 0 + 256 * get_or x.now (at + 1) 0 }
+{
+    x[at] as u16 + x[at + 1] as u16 * 256
+}
+
+/// llama.cpp's `block_q8_K`.
+#[derive(Copy, Clone)]
+pub struct BlockQ8K {
+    pub d: f32,
+    pub qs: [i8; 256],
+    pub bsums: [i16; 16],
+}
+
+/// The first element of the largest magnitude, or 0 if all are zeros.
+#[total]
+fn peak(x: &[f32]) -> f32
+    requires { specs.quantize.AllFinite x.now }
+    ensures finite { IsFinite result }
+    ensures largest { specs.quantize.AllWithin x.now result }
+    ensures found { specs.quantize.IsZero result ⊎ specs.quantize.IsSomeFirst x.now result }
+{
+    let mut max = 0.0f32;
+    let mut i = 0;
+    while i < x.len() {
+        let v = x[i];
+        if v.abs() > max.abs() {
+            max = v;
+        }
+        i += 1;
+    }
+    max
+}
+
+/// The integer nearest to `iscale * v`.
+#[total]
+fn quantize(iscale: f32, v: f32) -> i8
+    requires { IsFinite iscale × IsFinite v × specs.quantize.IsSmall iscale v }
+    ensures range { specs.quantize.InRange result }
+    ensures near { specs.quantize.IsNear iscale v result }
+    ensures exact { result ≡ specs.quantize.computed_quant iscale v }
+{
+    let whole = (iscale * v).round_ties_even();
+    core::num::casts::FloatCast::cast(whole)
+}
+
+#[total]
+fn quantize_all(iscale: f32, x: &[f32]) -> [i8; 256]
+    requires length { length x.now ≡ 256 }
+    requires finite { IsFinite iscale × specs.quantize.AllFinite x.now }
+    requires small { specs.quantize.AllSmall iscale x.now }
+    ensures range { specs.quantize.AllInRange result }
+    ensures near { specs.quantize.AllNear iscale x.now result }
+    ensures exact { specs.quantize.AllComputed iscale x.now result }
+{
+    let mut qs = [0i8; 256];
+    let mut i = 0;
+    while i < 256 {
+        qs[i] = quantize(iscale, x[i]);
+        i += 1;
+    }
+    qs
+}
+
+/// The sum of each 16 quants.
+#[total]
+fn sums(qs: &[i8; 256]) -> [i16; 16]
+    ensures { specs.quantize.AreSums qs.now result }
+{
+    let mut bsums = [0i16; 16];
+    let mut j = 0;
+    while j < 16 {
+        let mut sum = 0i16;
+        let mut k = 0;
+        while k < 16 {
+            sum += qs[16 * j + k] as i16;
+            k += 1;
+        }
+        bsums[j] = sum;
+        j += 1;
+    }
+    bsums
+}
+
+#[total]
+pub fn quantize_block(x: &[f32]) -> BlockQ8K
+    requires length { length x.now ≡ 256 }
+    requires finite { specs.quantize.AllFinite x.now }
+    ensures { specs.quantize.IsQuantized x.now result.d result.qs result.bsums }
+{
+    let max = peak(x);
+    // 127 / 2^128. At or below it, 127 / max overflows.
+    if max.abs() <= f32::from_bits(0x02fe0000) {
+        return BlockQ8K { d: 0.0, qs: [0; 256], bsums: [0; 16] };
+    }
+    let iscale = -127.0 / max;
+    let qs = quantize_all(iscale, x);
+    let bsums = sums(&qs);
+    BlockQ8K { d: 1.0 / iscale, qs: qs, bsums: bsums }
+}
+
+/// llama.cpp's `quantize_row_q8_K_ref`, for `y.len()` blocks.
+#[total]
+pub fn quantize_row(x: &[f32], y: &mut [BlockQ8K])
+    requires length { length x.now ≡ 256 * length y.old }
+    requires finite { specs.quantize.AllFinite x.now }
+    ensures length { length y.new ≡ length y.old }
+    ensures blocks { specs.quantize.AreQuantized x.now y.new }
+{
+    let mut i = 0;
+    while i < y.len() {
+        y[i] = quantize_block(&x[256 * i..256 * i + 256]);
+        i += 1;
+    }
+}
+
+/// `block_q4_K`, with its two halves decoded.
+#[derive(Copy, Clone)]
+pub struct BlockQ4K {
+    pub scales: [u8; 12],
+    pub qs: [u8; 128],
+    pub d: f32,
+    pub dmin: f32,
+}
+
+/// `aux8` of llama.cpp: the low nibbles of 32 bytes, and then their high nibbles, four times over.
+#[total]
+pub fn unpack_quants(q4: &[u8; 128]) -> [u8; 256]
+    ensures value { (i : ℕ) → i < 256 → get_or result i 0 ≡ specs.dot4.quant q4.now i }
+{
+    let mut a = [0u8; 256];
+    let mut i = 0usize;
+    while i < 128 {
+        let at = i / 32 * 64 + i % 32;
+        a[at] = q4[i] & 15;
+        a[at + 32] = q4[i] >> 4;
+        i += 1;
+    }
+    a
+}
+
+/// The scales, and then the mins, by llama.cpp's shuffle of three little-endian words.
+#[total]
+pub fn unpack_scales(packed: &[u8; 12]) -> ([u8; 8], [u8; 8])
+    ensures scales { (j : ℕ) → j < 8 → get_or result.0 j 0 ≡ specs.dot4.scale packed.now j }
+    ensures mins { (j : ℕ) → j < 8 → get_or result.1 j 0 ≡ specs.dot4.min_of packed.now j }
+{
+    let u0 = u32::from_le_bytes([packed[0], packed[1], packed[2], packed[3]]);
+    let u1 = u32::from_le_bytes([packed[4], packed[5], packed[6], packed[7]]);
+    let u2 = u32::from_le_bytes([packed[8], packed[9], packed[10], packed[11]]);
+    let m1 = ((u2 >> 4) & 0x0f0f0f0f) | (((u1 >> 6) & 0x03030303) << 4);
+    let m0 = u1 & 0x3f3f3f3f;
+    let s1 = (u2 & 0x0f0f0f0f) | (((u0 >> 6) & 0x03030303) << 4);
+    let s0 = u0 & 0x3f3f3f3f;
+    let (s0, s1) = (s0.to_le_bytes(), s1.to_le_bytes());
+    let (m0, m1) = (m0.to_le_bytes(), m1.to_le_bytes());
+    (
+        [s0[0], s0[1], s0[2], s0[3], s1[0], s1[1], s1[2], s1[3]],
+        [m0[0], m0[1], m0[2], m0[3], m1[0], m1[1], m1[2], m1[3]],
+    )
+}
+
+/// `sumi` of llama.cpp. No i16 in `bsums` can overflow it.
+#[total]
+pub fn mins_sum_q4(packed: &[u8; 12], bsums: &[i16; 16]) -> i32
+    ensures value { result ≡ specs.dot4.mins_sum packed.now bsums.now }
+    ensures small { specs.dot4.IsSmall result }
+{
+    let (_scales, mins) = unpack_scales(packed);
+    let mut sum = 0i32;
+    let mut j = 0usize;
+    while j < 16 {
+        sum += bsums[j] as i32 * mins[j / 2] as i32;
+        j += 1;
+    }
+    sum
+}
+
+/// The sum of llama.cpp's eight `aux32`.
+#[total]
+pub fn quants_sum_q4(packed: &[u8; 12], q4: &[u8; 128], q8: &[i8; 256]) -> i32
+    ensures value { result ≡ specs.dot4.quants_sum packed.now q4.now q8.now }
+    ensures small { specs.dot4.IsSmall result }
+{
+    let (scales, _mins) = unpack_scales(packed);
+    let a = unpack_quants(q4);
+    let mut sum = 0i32;
+    let mut i = 0usize;
+    while i < 256 {
+        sum += scales[i / 32] as i32 * (q8[i] as i32 * a[i] as i32);
+        i += 1;
+    }
+    sum
+}
+
+/// C's `(float) s`. Rattle's own `s as f32` only takes a whole number that needs no rounding, and s may pass 2^24.
+#[total]
+pub fn nearest(s: i32) -> f32
+    ensures { result ≡ specs.dot4.nearest s }
+{
+    let [whole] = Simd::<i32, 1>::from_array([s]).cast::<f32>().to_array();
+    whole
+}
+
+/// One integer sum, scaled by a pair of blocks.
+#[total]
+pub fn product_q4(d: f32, dy: f32, s: i32) -> f32
+    requires { specs.dot4.IsAtMost 16 d × specs.dot4.IsAtMost 64 dy × specs.dot4.IsSmall s }
+    ensures { specs.dot4.IsProduct d dy s result }
+{
+    d * dy * nearest(s)
+}
+
+/// `ggml_vec_dot_q4_K_q8_K_generic`, but with one integer sum for each block in place of eight.
+#[total]
+pub fn vec_dot_q4(x: &[BlockQ4K], y: &[BlockQ8K]) -> f32
+    requires same_length { length x.now ≡ length y.now }
+    requires few { length x.now ≤ 65536 }
+    requires weights { specs.dot4.Each specs.dot4.IsWeights x.now }
+    requires activations { specs.dot4.Each specs.dot4.IsActivations y.now }
+    ensures { specs.dot4.IsDot x.now y.now result }
+{
+    let mut sums = 0.0f32;
+    let mut sumf = 0.0f32;
+    let mut i = 0usize;
+    while i < x.len() {
+        let a = &x[i];
+        let b = &y[i];
+        let quants = quants_sum_q4(&a.scales, &a.qs, &b.qs);
+        let mins = mins_sum_q4(&a.scales, &b.bsums);
+        sums += product_q4(a.d, b.d, quants);
+        sumf -= product_q4(a.dmin, b.d, mins);
+        i += 1;
+    }
+    sumf + sums
+}
+
+/// `block_q6_K`, with its half decoded.
+#[derive(Copy, Clone)]
+pub struct BlockQ6K {
+    pub ql: [u8; 128],
+    pub qh: [u8; 64],
+    pub scales: [i8; 16],
+    pub d: f32,
+}
+
+/// Entry i of llama.cpp's `aux8`, before its 32 is taken off.
+#[total]
+pub fn unpack_q6(ql: &[u8; 128], qh: &[u8; 64], i: usize) -> u8
+    requires { i < 256 }
+    ensures value { result ≡ specs.dot6.quant ql.now qh.now i }
+    ensures small { result < 64 }
+{
+    let lows = ql[i / 128 * 64 + i % 64];
+    let highs = qh[i / 128 * 32 + i % 32];
+    let low = if i % 128 < 64 { lows & 15 } else { lows >> 4 };
+    let high = match i % 128 / 32 {
+        0 => highs & 3,
+        1 => (highs >> 2) & 3,
+        2 => (highs >> 4) & 3,
+        _ => (highs >> 6) & 3,
+    };
+    low | (high << 4)
+}
+
+/// The sum of llama.cpp's eight `aux32`.
+#[total]
+pub fn quants_sum_q6(scales: &[i8; 16], ql: &[u8; 128], qh: &[u8; 64], q8: &[i8; 256]) -> i32
+    ensures value { result ≡ specs.dot6.quants_sum scales.now ql.now qh.now q8.now }
+    ensures small { specs.dot6.IsSmall result }
+{
+    let mut sum = 0i32;
+    let mut i = 0usize;
+    while i < 256 {
+        let q = unpack_q6(ql, qh, i) as i32 - 32;
+        sum += scales[i / 16] as i32 * (q8[i] as i32 * q);
+        i += 1;
+    }
+    sum
+}
+
+/// One integer sum, scaled by a pair of blocks.
+#[total]
+pub fn product_q6(d: f32, dy: f32, s: i32) -> f32
+    requires { specs.dot6.IsAtMost 16 d × specs.dot6.IsAtMost 64 dy × specs.dot6.IsSmall s }
+    ensures { specs.dot6.IsProduct d dy s result }
+{
+    d * dy * nearest(s)
+}
+
+/// `ggml_vec_dot_q6_K_q8_K_generic`, but with one integer sum for each block in place of eight.
+#[total]
+pub fn vec_dot_q6(x: &[BlockQ6K], y: &[BlockQ8K]) -> f32
+    requires same_length { length x.now ≡ length y.now }
+    requires few { length x.now ≤ 65536 }
+    requires weights { specs.dot6.Each specs.dot6.IsWeights x.now }
+    requires activations { specs.dot6.Each specs.dot6.IsActivations y.now }
+    ensures { specs.dot6.IsDot x.now y.now result }
+{
+    let mut sums = 0.0f32;
+    let mut i = 0usize;
+    while i < x.len() {
+        let a = &x[i];
+        let b = &y[i];
+        let quants = quants_sum_q6(&a.scales, &a.ql, &a.qh, &b.qs);
+        sums += product_q6(a.d, b.d, quants);
+        i += 1;
+    }
+    sums
+}
+
+// ======== The composition ========
+
+/// The block of q4_K in the 144 bytes from `at` on, with its two halves decoded.
+#[total]
+pub fn load_block_q4(w: &[u8], at: usize) -> BlockQ4K
+    requires inside { at + 144 ≤ length w.now }
+    requires finite { specs.half.exponent (specs.format4.d w.now at) < 31 × specs.half.exponent (specs.format4.dmin w.now at) < 31 }
+    ensures { specs.Holds4 w.now at result }
+{
+    let mut scales = [0u8; 12];
+    let mut i = 0usize;
+    while i < 12 {
+        scales[i] = w[at + (4 + i)];
+        i += 1;
+    }
+    let mut qs = [0u8; 128];
+    let mut k = 0usize;
+    while k < 128 {
+        qs[k] = w[at + (16 + k)];
+        k += 1;
+    }
+    let d = f16_to_f32(load_half(w, at));
+    let dmin = f16_to_f32(load_half(w, at + 2));
+    BlockQ4K { scales: scales, qs: qs, d: d, dmin: dmin }
+}
+
+/// Reads a row of q4_K blocks from its bytes.
+#[total]
+pub fn load_row_q4(w: &[u8], blocks: &mut [BlockQ4K])
+    requires bytes { length w.now ≡ 144 * length blocks.old }
+    requires finite { specs.format4.AllFinite w.now }
+    ensures length { length blocks.new ≡ length blocks.old }
+    ensures hold { specs.AllHold4 w.now blocks.new }
+{
+    let mut b = 0usize;
+    while b < blocks.len() {
+        blocks[b] = load_block_q4(w, b * 144);
+        b += 1;
+    }
+}
+
+/// One element of llama.cpp's `mul_mat` for a q4_K weight: the dot product of the row `w`, in the bytes of a GGUF file,
+/// with the activations `x`. `weights` and `quants` are scratch, with one item for each block; what they hold doesn't matter.
+#[total]
+pub fn dot_q4_k(w: &[u8], x: &[f32], weights: &mut [BlockQ4K], quants: &mut [BlockQ8K]) -> f32
+    requires floats { length x.now ≡ 256 * length weights.old }
+    requires bytes { length w.now ≡ 144 * length weights.old }
+    requires scratch { length quants.old ≡ length weights.old }
+    requires few { length weights.old ≤ 65536 }
+    requires finite { specs.format4.AllFinite w.now }
+    requires sized { specs.IsSized x.now }
+    ensures near { specs.IsDot4 w.now x.now result }
+    ensures quantized { specs.quantize.AreQuantized x.now quants.new }
+    ensures near_quantized { specs.IsNearQuantized4 w.now quants.new result }
+{
+    load_row_q4(w, weights);
+    quantize_row(x, quants);
+    vec_dot_q4(weights, quants)
+}
+
+/// The byte v, read as a signed number.
+#[total]
+pub fn signed_byte(v: u8) -> i8
+    ensures { specs.dot4.rational result ≡ specs.format6.signed_byte v }
+{
+    if v < 128 { v as i8 } else { (v as i32 - 256) as i8 }
+}
+
+/// The block of q6_K in the 210 bytes from `at` on, with its half decoded.
+#[total]
+pub fn load_block_q6(w: &[u8], at: usize) -> BlockQ6K
+    requires inside { at + 210 ≤ length w.now }
+    requires finite { specs.half.exponent (specs.format6.d w.now at) < 31 }
+    ensures { specs.Holds6 w.now at result }
+{
+    let mut ql = [0u8; 128];
+    let mut i = 0usize;
+    while i < 128 {
+        ql[i] = w[at + i];
+        i += 1;
+    }
+    let mut qh = [0u8; 64];
+    let mut j = 0usize;
+    while j < 64 {
+        qh[j] = w[at + (128 + j)];
+        j += 1;
+    }
+    let mut scales = [0i8; 16];
+    let mut k = 0usize;
+    while k < 16 {
+        scales[k] = signed_byte(w[at + (192 + k)]);
+        k += 1;
+    }
+    let d = f16_to_f32(load_half(w, at + 208));
+    BlockQ6K { ql: ql, qh: qh, scales: scales, d: d }
+}
+
+/// Reads a row of q6_K blocks from its bytes.
+#[total]
+pub fn load_row_q6(w: &[u8], blocks: &mut [BlockQ6K])
+    requires bytes { length w.now ≡ 210 * length blocks.old }
+    requires finite { specs.format6.AllFinite w.now }
+    ensures length { length blocks.new ≡ length blocks.old }
+    ensures hold { specs.AllHold6 w.now blocks.new }
+{
+    let mut b = 0usize;
+    while b < blocks.len() {
+        blocks[b] = load_block_q6(w, b * 210);
+        b += 1;
+    }
+}
+
+/// The same for a q6_K weight, with 210 bytes for each block.
+#[total]
+pub fn dot_q6_k(w: &[u8], x: &[f32], weights: &mut [BlockQ6K], quants: &mut [BlockQ8K]) -> f32
+    requires floats { length x.now ≡ 256 * length weights.old }
+    requires bytes { length w.now ≡ 210 * length weights.old }
+    requires scratch { length quants.old ≡ length weights.old }
+    requires few { length weights.old ≤ 65536 }
+    requires finite { specs.format6.AllFinite w.now }
+    requires sized { specs.IsSized x.now }
+    ensures near { specs.IsDot6 w.now x.now result }
+    ensures quantized { specs.quantize.AreQuantized x.now quants.new }
+    ensures near_quantized { specs.IsNearQuantized6 w.now quants.new result }
+{
+    load_row_q6(w, weights);
+    quantize_row(x, quants);
+    vec_dot_q6(weights, quants)
+}
+
+#[total]
+fn main() {
+    // Two blocks of the byte 0xA5, whose halves are -0.0220.
+    let w4 = [165u8; 288];
+    let mut x = [1.5f32; 512];
+    x[3] = -7.25;
+    x[300] = 0.0;
+    let mut quants = [BlockQ8K { d: 0.0, qs: [0; 256], bsums: [0; 16] }; 2];
+    let mut weights4 = [BlockQ4K { scales: [0; 12], qs: [0; 128], d: 0.0, dmin: 0.0 }; 2];
+    let _q4 = dot_q4_k(&w4, &x, &mut weights4, &mut quants);
+    // And two for q6_K, where the byte 0xA5 as a scale is -91. The scratch still holds the first run's quants.
+    let w6 = [165u8; 420];
+    let mut weights6 = [BlockQ6K { ql: [0; 128], qh: [0; 64], scales: [0; 16], d: 0.0 }; 2];
+    let _q6 = dot_q6_k(&w6, &x, &mut weights6, &mut quants);
+}

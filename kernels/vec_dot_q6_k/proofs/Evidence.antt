@@ -1,0 +1,283 @@
+-- What the contract of `vec_dot` refuses, and that its preconditions can be met. Only the end, for `main`, is used by a goal.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+from Rattle.vec_dot_q6_k.crate.proofs.Dots use dot_is, part
+from Rattle.vec_dot_q6_k.specs use
+    Each, IsActivations, IsAtMost, IsDot, IsSmall, IsWeights, dot, gamma, quant, quants_sum, rational, scale, size, sum, tiny
+from Rattle.vec_dot_q6_k.types use BlockQ6K, BlockQ8K
+from RattleFloats.Proofs.Fractions use //_le_iff
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Value use HasVal, IsFinite, signed, val
+from RattleIeee.Float use Float, fin, inf, nan
+from RattleIntegers.Integer use difference, magnitude, negsuc, pos, ℤ, ◌*ℤ◌
+from native.Bits use two-pow-pos
+from native.List use get_elem?, get_or, length, replicate
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, nat-add, nat_mono, nat_reflects, ≤_trans, ℚ_algebra
+from reals.Solver.Order use abs-neg, abs_of_nonneg, neg-≤-abs, ≤-abs
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some, some-injective
+from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
+
+-- ---- One block with every scale -3 and every quant 63 (31), against activations that are all -1: 256 * 93
+
+abbrev one : Float
+one = fin false 1 (pos 0)
+
+abbrev full : BlockQ6K
+full = record { ql = replicate 128 255; qh = replicate 64 255; scales = replicate 16 (negsuc 2); d = one }
+
+abbrev minus : BlockQ8K
+minus = record { d = one; qs = replicate 256 (negsuc 0) }
+
+full_sum : quants_sum (replicate 16 (negsuc 2)) (replicate 128 255) (replicate 64 255) (replicate 256 (negsuc 0)) ≡ pos 23808
+unfolding replicate
+full_sum = refl
+
+val_one : val one ≡ nat 1
+unfolding val
+val_one = refl
+
+one_fits : (e : ℕ) → IsAtMost e one
+one_fits e = 
+    (tt, subst (λ x. abs x ≤ nat (2 ^ e)) (sym val_one)
+      (rw (abs_of_nonneg ℚ_algebra (nat 1) (//_nonneg 1 1)) (nat_mono 1 (2 ^ e) (two-pow-pos e))))
+
+-- The input meets every precondition.
+pub full_allowed : IsWeights full
+full_allowed = one_fits 16
+
+pub minus_allowed : IsActivations minus
+minus_allowed = one_fits 64
+
+pub each-one : {A : Type 0} (P : A → Type 0) (x : A) → P x → Each P [ x ]
+each-one P x h zero y e = subst P (some-injective x y e) h
+each-one P x h (suc i) y e = absurd (transport (λ j. elim (e j) [ none ↦ Unit {0} | some _ ↦ ⊥ ]) tt)
+
+full_part : part full minus ≡ nat 23808
+full_part = (λ i. val_one i * val_one i * rational (full_sum i)) ∙ ring (reify atom) unfold alike in tt
+
+full_dot : dot [ full ] [ minus ] ≡ nat 23808
+full_dot = dot_is [ full ] [ minus ] ∙ (λ i. full_part i + 𝟘) ∙ ring (reify atom) unfold alike in tt
+
+full_size : size [ full ] [ minus ] ≡ nat 23808
+full_size =
+    (λ i. abs (full_part i) + 𝟘) ∙ (λ i. abs_of_nonneg ℚ_algebra (nat 23808) (//_nonneg _ _) i + 𝟘)
+    ∙ ring (reify atom) unfold alike in tt
+
+one_not_zero : ¬ N.◌≤◌ 1 0
+one_not_zero h = absurd omega
+
+-- Whatever is further from the exact sum than the bound is refused.
+too_far : (xs : List BlockQ6K) (ys : List BlockQ8K) (r : Float) (exact sized w b : ℚ)
+    → dot xs ys ≡ exact → size xs ys ≡ sized → val r ≡ w
+    → gamma (length xs N.+ 3) * sized + tiny (length xs) ≤ b
+    → ¬ (abs (w - exact) ≤ b) → ¬ IsDot xs ys r
+too_far xs ys r exact sized w b d s v small far (_, near) =
+    far (≤_trans (abs (w - exact)) (gamma (length xs N.+ 3) * sized + tiny (length xs)) b
+      (subst (λ x. abs (w - exact) ≤ gamma (length xs N.+ 3) * x + tiny (length xs)) s
+        (subst (λ x. abs (w - x) ≤ gamma (length xs N.+ 3) * size xs ys + tiny (length xs)) d
+          (subst (λ x. abs (x - dot xs ys) ≤ gamma (length xs N.+ 3) * size xs ys + tiny (length xs)) v near))) small)
+
+-- One block, whose exact and sized values are the whole number e: any other whole number is refused.
+mod _ (x : BlockQ6K) (y : BlockQ8K) (e : ℕ) (few : N.◌≤◌ e 100000)
+    (dot_e : dot [ x ] [ y ] ≡ nat e) (size_e : size [ x ] [ y ] ≡ nat e) where
+  near_e : gamma 4 * nat e + tiny 1 ≤ 1 // 2
+  near_e = lin (nat_mono e 100000 few & //_nonneg 0 1) (reify atom) unfold follows in tt
+
+  pub refused : (m : ℕ) (r : Float) → val r ≡ nat m → (N.◌≤◌ (m N.+ 1) e ⊎ N.◌≤◌ (e N.+ 1) m) → ¬ IsDot [ x ] [ y ] r
+  refused m r is side = too_far [ x ] [ y ] r (nat e) (nat e) (nat m) (1 // 2) dot_e size_e is near_e far
+    where
+      far : ¬ (abs (nat m - nat e) ≤ 1 // 2)
+      far near = elim side [
+        | inl less ↦
+            one_not_zero (nat_reflects 1 0
+              (lin (nat_mono (m N.+ 1) e less & nat-add m 1 & near & neg-≤-abs ℚ_algebra (nat m - nat e)) (reify atom) unfold follows in tt))
+        | inr more ↦
+            one_not_zero (nat_reflects 1 0
+              (lin (nat_mono (e N.+ 1) m more & nat-add e 1 & near & ≤-abs ℚ_algebra (nat m - nat e)) (reify atom) unfold follows in tt))
+      ]
+
+  pub refused_minus : (m : ℕ) (r : Float) → val r ≡ neg (nat m) → N.◌≤◌ 1 (m N.+ e) → ¬ IsDot [ x ] [ y ] r
+  refused_minus m r is more = too_far [ x ] [ y ] r (nat e) (nat e) (neg (nat m)) (1 // 2) dot_e size_e is near_e
+    λ near. one_not_zero (nat_reflects 1 0
+      (lin (nat_mono 1 (m N.+ e) more & nat-add m e & near & neg-≤-abs ℚ_algebra (neg (nat m) - nat e)) (reify atom) unfold follows in tt))
+
+pub whole : ℕ → Float
+whole m = fin false m (pos 0)
+
+pub below : ℕ → Float
+below m = fin true m (pos 0)
+
+whole_is : (m : ℕ) → val (whole m) ≡ nat m
+unfolding val whole
+whole_is m = ap (λ (k : ℕ). k // 1) omega
+
+below_is : (m : ℕ) → val (below m) ≡ neg (nat m)
+unfolding val below
+below_is m = ap (λ (k : ℕ). neg (k // 1)) omega
+
+-- ---- Results that the contract refuses at this input, where 23808 is right
+
+pub refuses_zero : ¬ IsDot [ full ] [ minus ] (whole 0)
+refuses_zero = refused full minus 23808 omega full_dot full_size 0 (whole 0) (whole_is 0) (inl omega)
+
+-- The last of the 256 products left out: 23808 - 93
+pub refuses_last_quant_dropped : ¬ IsDot [ full ] [ minus ] (whole 23715)
+refuses_last_quant_dropped = refused full minus 23808 omega full_dot full_size 23715 (whole 23715) (whole_is 23715) (inl omega)
+
+-- 63 in place of 63 - 32
+pub refuses_missing_32 : ¬ IsDot [ full ] [ minus ] (whole 48384)
+refuses_missing_32 = refused full minus 23808 omega full_dot full_size 48384 (whole 48384) (whole_is 48384) (inr omega)
+
+-- The scale -3 read as 253: 253 * 31 * -256
+pub refuses_unsigned_scale : ¬ IsDot [ full ] [ minus ] (below 2007808)
+refuses_unsigned_scale = refused_minus full minus 23808 omega full_dot full_size 2007808 (below 2007808) (below_is 2007808) omega
+
+pub refuses_wrong_sign : ¬ IsDot [ full ] [ minus ] (below 23808)
+refuses_wrong_sign = refused_minus full minus 23808 omega full_dot full_size 23808 (below 23808) (below_is 23808) omega
+
+pub refuses_nan : (xs : List BlockQ6K) (ys : List BlockQ8K) (s q : Bool) (m : ℕ) → ¬ IsDot xs ys (nan s q m)
+refuses_nan xs ys s q m it = it.0
+
+pub refuses_infinity : (xs : List BlockQ6K) (ys : List BlockQ8K) (s : Bool) → ¬ IsDot xs ys (inf s)
+refuses_infinity xs ys s it = it.0
+
+-- ---- Two such blocks, and the result of the first alone
+
+twice_dot : dot [ full, full ] [ minus, minus ] ≡ nat 47616
+twice_dot =
+    dot_is [ full, full ] [ minus, minus ] ∙ (λ i. full_part i + (full_part i + 𝟘)) ∙ ring (reify atom) unfold alike in tt
+
+twice_size : size [ full, full ] [ minus, minus ] ≡ nat 47616
+twice_size =
+    (λ i. abs (full_part i) + (abs (full_part i) + 𝟘))
+    ∙ (λ i. let a = abs_of_nonneg ℚ_algebra (nat 23808) (//_nonneg _ _) i in a + (a + 𝟘))
+    ∙ ring (reify atom) unfold alike in tt
+
+pub refuses_last_block_skipped : ¬ IsDot [ full, full ] [ minus, minus ] (whole 23808)
+refuses_last_block_skipped =
+    too_far [ full, full ] [ minus, minus ] (whole 23808) (nat 47616) (nat 47616) (nat 23808) (1 // 2) twice_dot twice_size (whole_is 23808)
+      (lin (//_nonneg 0 1 & //_nonneg 0 1) (reify atom) unfold follows in tt)
+      λ near. one_not_zero (nat_reflects 1 0
+        (lin (near & neg-≤-abs ℚ_algebra (nat 23808 - nat 47616)) (reify atom) unfold follows in tt))
+
+-- ---- A block where each place differs from its neighbours, against -1 at element 0 alone
+-- Byte 0x21 holds the low bits 1 (and 2 for element 64), and 0xE1 the high bits 1 (and 0, 2, 3 for elements 32, 64 and 96).
+-- So element 0 is 3 * (1 + 16 - 32) * -1 = 45.
+
+abbrev mixed : BlockQ6K
+mixed = record {
+  ql = 33 ∷ replicate 127 0; qh = 225 ∷ replicate 63 0; scales = pos 3 ∷ negsuc 4 ∷ replicate 14 (pos 7); d = one;
+}
+
+abbrev impulse : BlockQ8K
+impulse = record { d = one; qs = negsuc 0 ∷ replicate 255 (pos 0) }
+
+mixed_sum : quants_sum (pos 3 ∷ negsuc 4 ∷ replicate 14 (pos 7)) (33 ∷ replicate 127 0) (225 ∷ replicate 63 0) (negsuc 0 ∷ replicate 255 (pos 0))
+    ≡ pos 45
+unfolding replicate
+mixed_sum = refl
+
+mixed_part : part mixed impulse ≡ nat 45
+mixed_part = (λ i. val_one i * val_one i * rational (mixed_sum i)) ∙ ring (reify atom) unfold alike in tt
+
+mixed_dot : dot [ mixed ] [ impulse ] ≡ nat 45
+mixed_dot = dot_is [ mixed ] [ impulse ] ∙ (λ i. mixed_part i + 𝟘) ∙ ring (reify atom) unfold alike in tt
+
+mixed_size : size [ mixed ] [ impulse ] ≡ nat 45
+mixed_size =
+    (λ i. abs (mixed_part i) + 𝟘) ∙ (λ i. abs_of_nonneg ℚ_algebra (nat 45) (//_nonneg _ _) i + 𝟘)
+    ∙ ring (reify atom) unfold alike in tt
+
+-- The high nibble in place of the low one: 3 * (2 + 16 - 32) * -1
+pub refuses_wrong_nibble : ¬ IsDot [ mixed ] [ impulse ] (whole 42)
+refuses_wrong_nibble = refused mixed impulse 45 omega mixed_dot mixed_size 42 (whole 42) (whole_is 42) (inl omega)
+
+-- Bits 2 and 3 in place of bits 0 and 1: 3 * (1 + 0 - 32) * -1
+pub refuses_wrong_shift : ¬ IsDot [ mixed ] [ impulse ] (whole 93)
+refuses_wrong_shift = refused mixed impulse 45 omega mixed_dot mixed_size 93 (whole 93) (whole_is 93) (inr omega)
+
+-- The next scale: -5 * -15 * -1
+pub refuses_next_scale : ¬ IsDot [ mixed ] [ impulse ] (below 75)
+refuses_next_scale = refused_minus mixed impulse 45 omega mixed_dot mixed_size 75 (below 75) (below_is 75) omega
+
+-- With quant (i + 1) in place of quant i, the sum is 96.
+pub shifted : List ℤ → List ℕ → List ℕ → List ℤ → ℤ
+shifted scales ql qh q8 = sum (λ i. scale scales i *ℤ (difference (quant ql qh (suc i)) 32 *ℤ get_or q8 i (pos 0))) 256
+
+pub shifted_is : shifted (pos 3 ∷ negsuc 4 ∷ replicate 14 (pos 7)) (33 ∷ replicate 127 0) (225 ∷ replicate 63 0) (negsuc 0 ∷ replicate 255 (pos 0))
+    ≡ pos 96
+unfolding replicate shifted
+shifted_is = refl
+
+pub refuses_off_by_one : ¬ IsDot [ mixed ] [ impulse ] (whole 96)
+refuses_off_by_one = refused mixed impulse 45 omega mixed_dot mixed_size 96 (whole 96) (whole_is 96) (inr omega)
+
+-- ---- Realistic rows meet the preconditions
+
+-- A decoded half: m // 2^25 for m up to 2047 * 2^30, which is what `f16_to_f32` promises of a finite half.
+pub half_allowed : (x : Float) (s : Bool) (m : ℕ) → N.◌≤◌ m (2047 N.* 2 ^ 30) → HasVal x (signed s (m // (2 ^ 25))) → IsAtMost 16 x
+half_allowed x s m small (fine, is) = (fine, subst (λ q. abs q ≤ nat (2 ^ 16)) (sym is) (go s))
+  where
+    top : m // (2 ^ 25) ≤ nat (2 ^ 16)
+    top = (//_le_iff m (2 ^ 25) (2 ^ 16) 1 omega omega).1 omega
+    go : (s : Bool) → abs (signed s (m // (2 ^ 25))) ≤ nat (2 ^ 16)
+    go false = subst (λ q. q ≤ nat (2 ^ 16)) (sym (abs_of_nonneg ℚ_algebra (m // (2 ^ 25)) (//_nonneg _ _))) top
+    go true = subst (λ q. q ≤ nat (2 ^ 16)) (sym (abs-neg ℚ_algebra (m // (2 ^ 25)) ∙ abs_of_nonneg ℚ_algebra (m // (2 ^ 25)) (//_nonneg _ _))) top
+
+-- The preconditions ask nothing of the bytes.
+pub any_weights_allowed : (d : Float) (ql qh : List ℕ) (scales : List ℤ) → IsAtMost 16 d
+    → IsWeights (record { ql = ql; qh = qh; scales = scales; d = d })
+any_weights_allowed _ _ _ _ h = h
+
+pub any_quants_allowed : (d : Float) (qs : List ℤ) → IsAtMost 64 d → IsActivations (record { d = d; qs = qs })
+any_quants_allowed _ _ h = h
+
+-- Rows of any length: a list all of whose items are allowed
+pub data All {A : Type 0} (P : A → Type 0) : List A → Type 0 where
+  none_left : All P []
+  another : (x : A) (xs : List A) → P x → All P xs → All P (x ∷ xs)
+
+pub each_of_all : {A : Type 0} (P : A → Type 0) (xs : List A) → All P xs → Each P xs
+each_of_all P [] _ i y e = absurd (transport (λ j. elim (e j) [ none ↦ Unit {0} | some _ ↦ ⊥ ]) tt)
+each_of_all P (x ∷ xs) (another _ _ h _) zero y e = subst P (some-injective x y e) h
+each_of_all P (x ∷ xs) (another _ _ _ hs) (suc i) y e = each_of_all P xs hs i y e
+
+-- ---- The input of the crate's own `main`: the largest integer sum there is, -2^27
+
+abbrev loud : BlockQ6K
+loud = record { ql = replicate 128 0; qh = replicate 64 0; scales = replicate 16 (negsuc 127); d = fin true 1 (negsuc 0) }
+
+abbrev lowest : BlockQ8K
+lowest = record { d = one; qs = replicate 256 (negsuc 127) }
+
+pub largest_sum : quants_sum (replicate 16 (negsuc 127)) (replicate 128 0) (replicate 64 0) (replicate 256 (negsuc 127)) ≡ negsuc 134217727
+unfolding replicate
+largest_sum = refl
+
+half_is : val (fin true 1 (negsuc 0)) ≡ signed true ((1024 N.* 2 ^ 14) // (2 ^ 25))
+unfolding val
+half_is = ring (reify atom) unfold alike in tt
+
+pub loud_allowed : IsWeights loud
+loud_allowed = half_allowed _ true (1024 N.* 2 ^ 14) omega (tt, half_is)
+
+pub lowest_allowed : IsActivations lowest
+lowest_allowed = one_fits 64
+
+-- ---- And the contract can be met: here by the exact result
+
+pub accepts_exact : IsDot [ full ] [ minus ] (whole 23808)
+unfolding whole
+accepts_exact = (tt,
+    subst (λ x. abs (x - dot [ full ] [ minus ]) ≤ gamma 4 * size [ full ] [ minus ] + tiny 1) (sym (whole_is 23808))
+      (subst (λ x. abs (nat 23808 - x) ≤ gamma 4 * size [ full ] [ minus ] + tiny 1) (sym full_dot)
+        (subst (λ x. abs (nat 23808 - nat 23808) ≤ gamma 4 * x + tiny 1) (sym full_size)
+          (subst (λ x. abs x ≤ gamma 4 * nat 23808 + tiny 1) none
+            (rw (abs_of_nonneg ℚ_algebra (nat 0) (//_nonneg 0 1)) (lin (//_nonneg 0 1 & //_nonneg 0 1) (reify atom) unfold follows in tt))))))
+  where
+    none : nat 0 ≡ nat 23808 - nat 23808
+    none = ring (reify atom) unfold alike in tt

@@ -1,0 +1,474 @@
+-- What the contracts say at real sizes, that their preconditions can be met, and what they refuse. No goal rests on this.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌^◌
+from Rattle.mul_row.crate.proofs.D4.Dots use total-ext, total-scale
+from Rattle.mul_row.crate.proofs.Glue use gamma_nonneg, peak_nonneg, slip_nonneg, total-abs, total-minus, total-mono, total-plus
+use Rattle.mul_row.crate.proofs.Glue4 as G4
+from Rattle.mul_row.crate.proofs.Half use value_bound
+from Rattle.mul_row.crate.proofs.Inputs use Fits, same_bytes4, same_bytes6, sized_replicate
+from Rattle.mul_row.crate.proofs.Q8.Math use down, nonneg, of_eq, size-mul, up
+from Rattle.mul_row.specs use
+    IsDot4, IsDot6, IsNearDot, IsSized, dot, float_at, largest, mass4, mass6, peak, quantization, rounding, slip,
+    weight4, weight6
+from Rattle.mul_row.specs.Dot4 use gamma, total
+use Rattle.mul_row.specs.Dot4 as D4
+use Rattle.mul_row.specs.Dot6 as D6
+use Rattle.mul_row.specs.Format4 as F4
+use Rattle.mul_row.specs.Format6 as F6
+from Rattle.mul_row.specs.Half use exponent, value
+from RattleFloats.Proofs.Fractions use //_le_iff
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Float use Float, fin, inf, nan
+from RattleIntegers.Integer use pos
+from native.Bool use all_below, leb, ltb, of_all_below
+from native.List use get_elem?, get_or, get_or-replicate, length, length-append, length-replicate, replicate
+from native.Rat use max
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use max-eq_left, max-eq_right, //_nonneg, nat-add, nat-mul, nat_mono, nat_reflects, ≤_trans, ℚ_algebra
+use reals.Rational.RatLaws as QL
+use reals.Solver.Order as Ord
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One number for rows of up to 4096: the error is at most 1/253 of (the largest |x|) * (the sum of the masses),
+-- and 2^-117 of (that sum + 1).
+
+largest_most : (f : ℕ → ℚ) (P : ℚ) → 𝟘 ≤ P → ((i : ℕ) → f i ≤ P) → (n : ℕ) → largest f n ≤ P
+largest_most f P p h zero = p
+largest_most f P p h (suc n) = elim (QL.≤_dec (largest f n) (f n)) [
+  | inl less ↦ ≤_trans _ _ _ (of_eq (max-eq_right _ _ less)) (h n)
+  | inr more ↦ ≤_trans _ _ _ (of_eq (max-eq_left _ _ (QL.total _ _ more))) (largest_most f P p h n)
+]
+
+pub peak_most : (x : List Float) (P : ℚ) → 𝟘 ≤ P → ((i : ℕ) → abs (float_at x i) ≤ P) → (b : ℕ) → peak x b ≤ P
+unfolding peak
+peak_most x P p h b = largest_most _ P p (λ k. h (256 N.* b N.+ k)) 256
+
+total-nonneg : (f : ℕ → ℚ) (n : ℕ) → ((i : ℕ) → 𝟘 ≤ f i) → 𝟘 ≤ total f n
+total-nonneg f zero h = Ord.≤_refl ℚ_algebra 𝟘
+total-nonneg f (suc n) h = lin (total-nonneg f n h & h n) (reify atom) unfold follows in tt
+
+-- S stands for a bound of the slip, and T for that of |x| + slip.
+abbrev loss : ℚ → ℚ
+loss P = P * (1 // 254 * (𝟙 + 1 // (2 ^ 13))) + 127 // (2 ^ 128)
+
+gamma_20 : (k : ℕ) → N.◌≤◌ k 20 → gamma k ≤ 20 // (2 ^ 24 N.- 20)
+gamma_20 k few = (//_le_iff k (2 ^ 24 N.- k) 20 (2 ^ 24 N.- 20) omega omega).1 (omega only few)
+
+pub simple : (k : ℕ) (under weight mass : ℕ → ℚ) (x : List Float) (r : Float) (P : ℚ)
+    → N.◌≤◌ k 4 → ((n : ℕ) → N.◌≤◌ n 16 → under n ≤ 1 // (2 ^ 117))
+    → ((i : ℕ) → abs (weight i) ≤ mass i)
+    → N.◌≤◌ (length x) 4096 → 𝟘 ≤ P → ((i : ℕ) → abs (float_at x i) ≤ P)
+    → IsNearDot k under weight mass x r
+    → abs (val r - dot weight x) ≤ 1 // 253 * P * total mass (length x) + 1 // (2 ^ 117) * (total mass (length x) + 𝟙)
+simple k under weight mass x r P few_k low W few p X (_, near) =
+    let M = total mass (length x) in
+    let m : (i : ℕ) → 𝟘 ≤ mass i = λ i. ≤_trans _ _ _ (nonneg (weight i)) (W i) in
+    let M0 : 𝟘 ≤ M = total-nonneg mass (length x) m in
+    let S : (i : ℕ) → slip x i ≤ loss P = λ i. lin (peak_most x P p X (i N./ 256)) (reify atom) unfold follows in tt in
+    let one : quantization weight x ≤ loss P * M =
+      ≤_trans _ _ _ (total-mono (λ i. abs (weight i) * slip x i) (λ i. loss P * mass i) (length x) λ i _.
+          ≤_trans _ _ _ (Ord.mul_mono₂ ℚ_algebra _ _ _ _ (nonneg _) (slip_nonneg x i) (W i) (S i)) (of_eq (QL.mul_comm _ _)))
+        (of_eq (total-scale (loss P) mass (length x))) in
+    let two : total (λ i. mass i * (abs (float_at x i) + slip x i)) (length x) ≤ (P + loss P) * M =
+      ≤_trans _ _ _ (total-mono (λ i. mass i * (abs (float_at x i) + slip x i)) (λ i. (P + loss P) * mass i) (length x) λ i _.
+          let top : abs (float_at x i) + slip x i ≤ P + loss P = Ord.add-le-add ℚ_algebra _ _ _ _ (X i) (S i) in
+          lin (m i ✕ top) (reify atom) unfold follows in tt)
+        (of_eq (total-scale (P + loss P) mass (length x))) in
+    let heavy : 𝟘 ≤ total (λ i. mass i * (abs (float_at x i) + slip x i)) (length x) =
+      total-nonneg _ (length x) λ i.
+        let s : 𝟘 ≤ abs (float_at x i) + slip x i = lin (nonneg (float_at x i) & slip_nonneg x i) (reify atom) unfold follows in tt in
+        lin (m i ✕ s) (reify atom) unfold follows in tt in
+    let three : rounding k under mass x ≤ 20 // (2 ^ 24 N.- 20) * ((P + loss P) * M) + 1 // (2 ^ 117) =
+      Ord.add-le-add ℚ_algebra _ _ _ _
+        (Ord.mul_mono₂ ℚ_algebra _ _ _ _ (gamma_nonneg (length x N./ 256 N.+ k)) heavy (gamma_20 (length x N./ 256 N.+ k) (omega only (few, few_k))) two)
+        (low (length x N./ 256) (omega only few)) in
+    lin (near & one & three & p ✕ M0 & M0) (reify atom) unfold follows in tt
+
+-- What underflow can add, for up to 16 blocks
+pub low4 : (n : ℕ) → N.◌≤◌ n 16 → D4.tiny n ≤ 1 // (2 ^ 117)
+low4 n few = (//_le_iff (2 N.* n N.+ 1) (2 ^ 124) 1 (2 ^ 117) omega omega).1 (omega only few)
+
+pub low6 : (n : ℕ) → N.◌≤◌ n 16 → D6.tiny n ≤ 1 // (2 ^ 117)
+low6 n few = (//_le_iff n (2 ^ 121) 1 (2 ^ 117) omega omega).1 (omega only few)
+
+weight_most : (w : List ℕ) (i : ℕ) → abs (weight4 w i) ≤ mass4 w i
+weight_most w i = go (value (F4.d w at) * nat (F4.scale w at (k N./ 32)) * nat (F4.quant w at k)) (value (F4.dmin w at) * nat (F4.min_of w at (k N./ 32)))
+  where
+    at : ℕ
+    at = i N./ 256 N.* 144
+    k : ℕ
+    k = i % 256
+    go : (a b : ℚ) → abs (a - b) ≤ abs a + abs b
+    go a b = Ord.abs-≤ ℚ_algebra _ _ (lin (up a & down b) (reify atom) unfold follows in tt) (lin (down a & up b) (reify atom) unfold follows in tt)
+
+pub at_4096_q4 : (w : List ℕ) (x : List Float) (r : Float) (P : ℚ)
+    → N.◌≤◌ (length x) 4096 → 𝟘 ≤ P → ((i : ℕ) → abs (float_at x i) ≤ P) → IsDot4 w x r
+    → abs (val r - dot (weight4 w) x)
+      ≤ 1 // 253 * P * total (mass4 w) (length x) + 1 // (2 ^ 117) * (total (mass4 w) (length x) + 𝟙)
+at_4096_q4 w x r P = simple 4 D4.tiny (weight4 w) (mass4 w) x r P omega low4 (weight_most w)
+
+pub at_4096_q6 : (w : List ℕ) (x : List Float) (r : Float) (P : ℚ)
+    → N.◌≤◌ (length x) 4096 → 𝟘 ≤ P → ((i : ℕ) → abs (float_at x i) ≤ P) → IsDot6 w x r
+    → abs (val r - dot (weight6 w) x)
+      ≤ 1 // 253 * P * total (mass6 w) (length x) + 1 // (2 ^ 117) * (total (mass6 w) (length x) + 𝟙)
+at_4096_q6 w x r P = simple 3 D6.tiny (weight6 w) (mass6 w) x r P omega low6 (λ i. Ord.≤_refl ℚ_algebra _)
+
+-- ---- Refused and accepted for all inputs
+
+pub refuses_nan : (w : List ℕ) (x : List Float) (s q : Bool) (m : ℕ) → (¬ IsDot4 w x (nan s q m)) × (¬ IsDot6 w x (nan s q m))
+refuses_nan w x s q m = (λ it. it.0, λ it. it.0)
+
+pub refuses_infinity : (w : List ℕ) (x : List Float) (s : Bool) → (¬ IsDot4 w x (inf s)) × (¬ IsDot6 w x (inf s))
+refuses_infinity w x s = (λ it. it.0, λ it. it.0)
+
+-- A float that is the exact dot product meets the contract.
+exact_is_near : (k : ℕ) (under weight mass : ℕ → ℚ) (x : List Float) (r : Float) → ((n : ℕ) → 𝟘 ≤ under n) → ((i : ℕ) → 𝟘 ≤ mass i)
+    → IsFinite r → val r ≡ dot weight x → IsNearDot k under weight mass x r
+exact_is_near k under weight mass x r u m fine e =
+    let none : abs (val r - dot weight x) ≡ 𝟘 =
+      ap abs (ap (λ z. z - dot weight x) e ∙ cancel (dot weight x)) ∙ Ord.abs_of_nonneg ℚ_algebra 𝟘 (Ord.≤_refl ℚ_algebra 𝟘) in
+    let one : 𝟘 ≤ quantization weight x = total-nonneg _ (length x) λ i. lin (nonneg (weight i) ✕ slip_nonneg x i) (reify atom) unfold follows in tt in
+    let two : 𝟘 ≤ total (λ i. mass i * (abs (float_at x i) + slip x i)) (length x) = total-nonneg _ (length x) λ i.
+      let s : 𝟘 ≤ abs (float_at x i) + slip x i = lin (nonneg (float_at x i) & slip_nonneg x i) (reify atom) unfold follows in tt in
+      lin (m i ✕ s) (reify atom) unfold follows in tt in
+    (fine, ≤_trans _ _ _ (of_eq none) (lin (one & gamma_nonneg (length x N./ 256 N.+ k) ✕ two & u (length x N./ 256)) (reify atom) unfold follows in tt))
+  where
+    cancel : (a : ℚ) → a - a ≡ 𝟘
+    cancel a = ring (reify atom) unfold alike in tt
+
+pub accepts_exact4 : (w : List ℕ) (x : List Float) (r : Float) → IsFinite r → val r ≡ dot (weight4 w) x → IsDot4 w x r
+accepts_exact4 w x r = exact_is_near 4 D4.tiny (weight4 w) (mass4 w) x r (λ n. //_nonneg _ _) (G4.mass_nonneg w)
+
+pub accepts_exact6 : (w : List ℕ) (x : List Float) (r : Float) → IsFinite r → val r ≡ dot (weight6 w) x → IsDot6 w x r
+accepts_exact6 w x r = exact_is_near 3 D6.tiny (weight6 w) (mass6 w) x r (λ n. //_nonneg _ _) (λ i. nonneg _)
+
+-- ---- Activations that are all 1
+
+abbrev one : Float
+one = fin false 1 (pos 0)
+
+pub ones : ℕ → List Float
+ones n = replicate n one
+
+val_one : val one ≡ 𝟙
+unfolding val
+val_one = refl
+
+val_zero : val (fin false 0 (pos 0)) ≡ 𝟘
+unfolding val
+val_zero = ring (reify atom) unfold alike in tt
+
+one_at : (n i : ℕ) → N.◌<◌ i n → float_at (ones n) i ≡ 𝟙
+unfolding ones
+one_at n i few = ap val (get_or-replicate one _ n few) ∙ val_one
+
+one_most : (n i : ℕ) → abs (float_at (ones n) i) ≤ 𝟙
+unfolding ones replicate
+one_most zero i = ≤_trans _ _ _ (of_eq (ap abs val_zero ∙ Ord.abs_of_nonneg ℚ_algebra 𝟘 (Ord.≤_refl ℚ_algebra 𝟘))) (//_nonneg 1 1)
+one_most (suc n) zero = of_eq (ap abs val_one ∙ Ord.abs_of_nonneg ℚ_algebra 𝟙 (//_nonneg 1 1))
+one_most (suc n) (suc i) = one_most n i
+
+pub ones_sized : (n : ℕ) → IsSized (ones n)
+unfolding ones
+ones_sized n = sized_replicate n one
+    (tt, ≤_trans _ _ _ (of_eq (ap abs val_one ∙ Ord.abs_of_nonneg ℚ_algebra 𝟙 (//_nonneg 1 1))) (nat_mono 1 (2 ^ 70) omega))
+
+ones_length : (n : ℕ) → length (ones n) ≡ n
+unfolding ones
+ones_length n = length-replicate n one
+
+dot_ones : (f : ℕ → ℚ) (n : ℕ) → dot f (ones n) ≡ total f n
+dot_ones f n =
+    ap (total (λ i. f i * float_at (ones n) i)) (ones_length n)
+    ∙ total-ext (λ i. f i * float_at (ones n) i) f n (λ i few. ap (λ z. f i * z) (one_at n i few) ∙ QL.mul-one (f i))
+
+-- Whatever is further from the exact value D than M / 253 + (M + 1) / 2^117 is refused, where M is the sum of the masses.
+pub far4 : (w : List ℕ) (n : ℕ) (r : Float) (D M v : ℚ) → N.◌≤◌ n 4096
+    → total (weight4 w) n ≡ D → total (mass4 w) n ≡ M → val r ≡ v
+    → ¬ (abs (v - D) ≤ 1 // 253 * 𝟙 * M + 1 // (2 ^ 117) * (M + 𝟙)) → ¬ IsDot4 w (ones n) r
+far4 w n r D M v few d m is far it =
+    far (subst (λ (z : ℚ × ℚ × ℚ). abs (z.0 - z.1) ≤ 1 // 253 * 𝟙 * z.2 + 1 // (2 ^ 117) * (z.2 + 𝟙))
+      {x = (val r, dot (weight4 w) (ones n), total (mass4 w) (length (ones n)))} {y = (v, D, M)}
+      (λ i. (is i, (dot_ones (weight4 w) n ∙ d) i, (ap (total (mass4 w)) (ones_length n) ∙ m) i))
+      (at_4096_q4 w (ones n) r 𝟙 (omega only (few, ones_length n)) (//_nonneg 1 1) (one_most n) it))
+
+pub far6 : (w : List ℕ) (n : ℕ) (r : Float) (D M v : ℚ) → N.◌≤◌ n 4096
+    → total (weight6 w) n ≡ D → total (mass6 w) n ≡ M → val r ≡ v
+    → ¬ (abs (v - D) ≤ 1 // 253 * 𝟙 * M + 1 // (2 ^ 117) * (M + 𝟙)) → ¬ IsDot6 w (ones n) r
+far6 w n r D M v few d m is far it =
+    far (subst (λ (z : ℚ × ℚ × ℚ). abs (z.0 - z.1) ≤ 1 // 253 * 𝟙 * z.2 + 1 // (2 ^ 117) * (z.2 + 𝟙))
+      {x = (val r, dot (weight6 w) (ones n), total (mass6 w) (length (ones n)))} {y = (v, D, M)}
+      (λ i. (is i, (dot_ones (weight6 w) n ∙ d) i, (ap (total (mass6 w)) (ones_length n) ∙ m) i))
+      (at_4096_q6 w (ones n) r 𝟙 (omega only (few, ones_length n)) (//_nonneg 1 1) (one_most n) it))
+
+-- ---- One block of q4_K, by whole numbers
+
+pub nsum : (ℕ → ℕ) → ℕ → ℕ
+nsum f zero = 0
+nsum f (suc n) = nsum f n N.+ f n
+
+nat_sum : (f : ℕ → ℕ) (n : ℕ) → total (λ i. nat (f i)) n ≡ nat (nsum f n)
+unfolding nsum
+nat_sum f zero = refl
+nat_sum f (suc n) = ap (λ z. z + nat (f n)) (nat_sum f n) ∙ sym (nat-add (nsum f n) (f n))
+
+size_nat : (a b : ℕ) → abs (nat a * nat b) ≡ nat a * nat b
+size_nat a b = ap abs (sym (nat-mul a b)) ∙ Ord.abs_of_nonneg ℚ_algebra _ (//_nonneg (a N.* b) 1) ∙ nat-mul a b
+
+-- With d = A and dmin = B, the sums over a block are A Q - B M and A Q + B M.
+pub sums4 : (w : List ℕ) (A B Q M : ℕ) → value (F4.d w 0) ≡ nat A → value (F4.dmin w 0) ≡ nat B
+    → nsum (λ k. F4.scale w 0 (k N./ 32) N.* F4.quant w 0 k) 256 ≡ Q → nsum (λ k. F4.min_of w 0 (k N./ 32)) 256 ≡ M
+    → (total (weight4 w) 256 ≡ nat A * nat Q - nat B * nat M) × (total (mass4 w) 256 ≡ nat A * nat Q + nat B * nat M)
+sums4 w A B Q M a b q m = (
+    total-ext _ (λ k. nat A * nat (main k) - nat B * nat (small k)) 256 (λ k few. weight_is k few)
+    ∙ sym (total-minus (λ k. nat A * nat (main k)) (λ k. nat B * nat (small k)) 256)
+    ∙ (λ i. (scaled A main ∙ ap (λ z. nat A * nat z) q) i - (scaled B small ∙ ap (λ z. nat B * nat z) m) i),
+    total-ext _ (λ k. nat A * nat (main k) + nat B * nat (small k)) 256 (λ k few. mass_is k few)
+    ∙ sym (total-plus (λ k. nat A * nat (main k)) (λ k. nat B * nat (small k)) 256)
+    ∙ (λ i. (scaled A main ∙ ap (λ z. nat A * nat z) q) i + (scaled B small ∙ ap (λ z. nat B * nat z) m) i))
+  where
+    main : ℕ → ℕ
+    main k = F4.scale w 0 (k N./ 32) N.* F4.quant w 0 k
+    small : ℕ → ℕ
+    small k = F4.min_of w 0 (k N./ 32)
+    scaled : (c : ℕ) (f : ℕ → ℕ) → total (λ k. nat c * nat (f k)) 256 ≡ nat c * nat (nsum f 256)
+    scaled c f = total-scale (nat c) (λ k. nat (f k)) 256 ∙ ap (λ z. nat c * z) (nat_sum f 256)
+    assoc : (a b c : ℚ) → a * b * c ≡ a * (b * c)
+    assoc a b c = ring (reify atom) unfold alike in tt
+    at_0 : (k : ℕ) → N.◌<◌ k 256 → k N./ 256 N.* 144 ≡ 0
+    at_0 k few = omega
+    left_is : (k : ℕ) → value (F4.d w 0) * nat (F4.scale w 0 (k N./ 32)) * nat (F4.quant w 0 k) ≡ nat A * nat (main k)
+    left_is k = ap (λ z. z * nat (F4.scale w 0 (k N./ 32)) * nat (F4.quant w 0 k)) a ∙ assoc (nat A) _ _ ∙ ap (λ z. nat A * z) (sym (nat-mul _ _))
+    weight_is : (k : ℕ) → N.◌<◌ k 256 → weight4 w k ≡ nat A * nat (main k) - nat B * nat (small k)
+    weight_is k few = (λ i. F4.number w (at_0 k few i) (let it : k % 256 ≡ k = omega in it i))
+      ∙ λ i. left_is k i - b i * nat (small k)
+    mass_is : (k : ℕ) → N.◌<◌ k 256 → mass4 w k ≡ nat A * nat (main k) + nat B * nat (small k)
+    mass_is k few =
+        (λ i. let at = at_0 k few i in let j = (let it : k % 256 ≡ k = omega in it i) in
+          abs (value (F4.d w at) * nat (F4.scale w at (j N./ 32)) * nat (F4.quant w at j)) + abs (value (F4.dmin w at) * nat (F4.min_of w at (j N./ 32))))
+        ∙ (λ i. abs (left_is k i) + abs (b i * nat (small k)))
+        ∙ λ i. size_nat A (main k) i + size_nat B (small k) i
+
+half_is : value 15360 ≡ nat 1
+half_is = ring (reify atom) unfold alike in tt
+
+two_is : value 16384 ≡ nat 2
+two_is = ring (reify atom) unfold alike in tt
+
+-- Each scale and min is 63 and each quant 15, d = 1 and dmin = 2, and x is all 1: the answer is 241920 - 32256 = 209664.
+pub full4 : List ℕ
+full4 = 0 ∷ 60 ∷ 0 ∷ 64 ∷ replicate 140 255
+
+full4_sums : (total (weight4 full4) 256 ≡ nat 1 * nat 241920 - nat 2 * nat 16128) × (total (mass4 full4) 256 ≡ nat 1 * nat 241920 + nat 2 * nat 16128)
+unfolding full4 replicate nsum
+full4_sums = sums4 full4 1 2 241920 16128 half_is two_is refl refl
+
+pub whole : ℕ → Float
+whole m = fin false m (pos 0)
+
+whole_is : (m : ℕ) → val (whole m) ≡ nat m
+unfolding val whole
+whole_is m = ap (λ (k : ℕ). k // 1) omega
+
+false_order : nat 1 ≤ nat 0 → ⊥
+false_order h = let it = nat_reflects 1 0 h in absurd omega
+
+refused4 : (m : ℕ) → ¬ (abs (nat m - (nat 1 * nat 241920 - nat 2 * nat 16128)) ≤ 1 // 253 * 𝟙 * (nat 1 * nat 241920 + nat 2 * nat 16128) + 1 // (2 ^ 117) * (nat 1 * nat 241920 + nat 2 * nat 16128 + 𝟙))
+    → ¬ IsDot4 full4 (ones 256) (whole m)
+refused4 m = far4 full4 256 (whole m) _ _ (nat m) omega full4_sums.0 full4_sums.1 (whole_is m)
+
+pub refuses_zero4 : ¬ IsDot4 full4 (ones 256) (whole 0)
+refuses_zero4 = refused4 0 λ h. false_order (lin (h & down (nat 0 - (nat 1 * nat 241920 - nat 2 * nat 16128))) (reify atom) unfold follows in tt)
+
+-- What comes out if `bsums` are zeros, or the mins are left out
+pub refuses_no_mins4 : ¬ IsDot4 full4 (ones 256) (whole 241920)
+refuses_no_mins4 = refused4 241920 λ h. false_order (lin (h & up (nat 241920 - (nat 1 * nat 241920 - nat 2 * nat 16128))) (reify atom) unfold follows in tt)
+
+-- What comes out if d and dmin are swapped: 2 * 241920 - 16128
+pub refuses_swapped4 : ¬ IsDot4 full4 (ones 256) (whole 467712)
+refuses_swapped4 = refused4 467712 λ h. false_order (lin (h & up (nat 467712 - (nat 1 * nat 241920 - nat 2 * nat 16128))) (reify atom) unfold follows in tt)
+
+-- Only the last of the 256 weights isn't 0: it is 945. An answer that misses the last number, or has the weights one place off, is 0.
+pub last4 : List ℕ
+last4 = 0 ∷ 60 ∷ 0 ∷ 0 ∷ (replicate 12 255 ++ (replicate 127 0 ++ [ 240 ]))
+
+zero_is : value 0 ≡ nat 0
+zero_is = ring (reify atom) unfold alike in tt
+
+last4_sums : (total (weight4 last4) 256 ≡ nat 1 * nat 945 - nat 0 * nat 16128) × (total (mass4 last4) 256 ≡ nat 1 * nat 945 + nat 0 * nat 16128)
+unfolding last4 replicate nsum
+last4_sums = sums4 last4 1 0 945 16128 half_is zero_is refl refl
+
+pub refuses_dropped_last4 : ¬ IsDot4 last4 (ones 256) (whole 0)
+refuses_dropped_last4 =
+    far4 last4 256 (whole 0) _ _ (nat 0) omega last4_sums.0 last4_sums.1 (whole_is 0)
+      λ h. false_order (lin (h & down (nat 0 - (nat 1 * nat 945 - nat 0 * nat 16128))) (reify atom) unfold follows in tt)
+
+-- ---- One block of q6_K whose scales are positive and quants at least 32: the sum is d * (the sum of scale * (quant - 32)).
+
+pub gate6 : List ℕ → ℕ → Bool
+gate6 w k = ltb (F6.byte w 0 (192 N.+ k N./ 16)) 128 && leb 32 (F6.quant w 0 k)
+
+pub part6 : List ℕ → ℕ → ℕ
+part6 w k = F6.byte w 0 (192 N.+ k N./ 16) N.* (F6.quant w 0 k N.- 32)
+
+pub sums6 : (w : List ℕ) (Q : ℕ) → value (F6.d w 0) ≡ nat 1 → all_below 256 (gate6 w) ≡ true → nsum (part6 w) 256 ≡ Q
+    → (total (weight6 w) 256 ≡ nat Q) × (total (mass6 w) 256 ≡ nat Q)
+unfolding gate6 part6
+sums6 w Q a gate q = (
+    total-ext (weight6 w) (λ k. nat (part6 w k)) 256 is ∙ nat_sum (part6 w) 256 ∙ ap nat q,
+    total-ext (mass6 w) (λ k. nat (part6 w k)) 256 (λ k few. ap abs (is k few) ∙ Ord.abs_of_nonneg ℚ_algebra _ (//_nonneg _ 1))
+    ∙ nat_sum (part6 w) 256 ∙ ap nat q)
+  where
+    product : (s q m : ℚ) → m + nat 32 ≡ q → nat 1 * s * (q - nat 32) ≡ s * m
+    product s q m e = ap (λ z. nat 1 * s * (z - nat 32)) (sym e) ∙ ring (reify atom) unfold alike in tt
+    is : (k : ℕ) → N.◌<◌ k 256 → weight6 w k ≡ nat (F6.byte w 0 (192 N.+ k N./ 16) N.* (F6.quant w 0 k N.- 32))
+    is k few =
+        let test = of_all_below 256 (λ k. ltb (F6.byte w 0 (192 N.+ k N./ 16)) 128 && leb 32 (F6.quant w 0 k)) gate k few in
+        let s = F6.byte w 0 (192 N.+ k N./ 16) in
+        let u = F6.quant w 0 k in
+        let low : ltb s 128 ≡ true = grind_qf only test in
+        let high : N.◌≤◌ 32 u = grind_qf only test in
+        let at_0 : k N./ 256 N.* 210 ≡ 0 = omega in
+        let k_is : k % 256 ≡ k = omega in
+        (λ i. F6.number w (at_0 i) (k_is i))
+        ∙ (λ i. a i * cond (low i) (nat s) (nat s - nat 256) * (nat u - nat 32))
+        ∙ product (nat s) (nat u) (nat (u N.- 32)) (sym (nat-add (u N.- 32) 32) ∙ ap nat (omega only high))
+        ∙ sym (nat-mul s (u N.- 32))
+
+-- Each scale is 127 and each quant 63 (so 31), d = 1, and x is all 1: the answer is 256 * 127 * 31.
+pub full6 : List ℕ
+full6 = replicate 192 255 ++ (replicate 16 127 ++ [ 0, 60 ])
+
+full6_sums : (total (weight6 full6) 256 ≡ nat 1007872) × (total (mass6 full6) 256 ≡ nat 1007872)
+unfolding full6 replicate nsum gate6 part6
+full6_sums = sums6 full6 1007872 half_is refl refl
+
+pub refuses_zero6 : ¬ IsDot6 full6 (ones 256) (whole 0)
+refuses_zero6 =
+    far6 full6 256 (whole 0) _ _ (nat 0) omega full6_sums.0 full6_sums.1 (whole_is 0)
+      λ h. false_order (lin (h & down (nat 0 - nat 1007872)) (reify atom) unfold follows in tt)
+
+-- Only the last weight isn't 0: it is 127 * 31. The others have the quant 32, which stands for 0.
+pub last6 : List ℕ
+last6 = replicate 127 0 ++ (240 ∷ (replicate 63 170 ++ (234 ∷ (replicate 16 127 ++ [ 0, 60 ]))))
+
+last6_sums : (total (weight6 last6) 256 ≡ nat 3937) × (total (mass6 last6) 256 ≡ nat 3937)
+unfolding last6 replicate nsum gate6 part6
+last6_sums = sums6 last6 3937 half_is refl refl
+
+pub refuses_dropped_last6 : ¬ IsDot6 last6 (ones 256) (whole 0)
+refuses_dropped_last6 =
+    far6 last6 256 (whole 0) _ _ (nat 0) omega last6_sums.0 last6_sums.1 (whole_is 0)
+      λ h. false_order (lin (h & down (nat 0 - nat 3937)) (reify atom) unfold follows in tt)
+
+-- ---- Rows of any number of blocks, whose bytes are all 0x55. Then d and dmin are 1365/16, each scale of q4_K, min and
+-- quant is 21, 21 and 5, and of q6_K the scale is 85 and the quant 21 - 32.
+
+pub row4 : ℕ → List ℕ
+row4 n = replicate (144 N.* n) 85
+
+pub row6 : ℕ → List ℕ
+row6 n = replicate (210 N.* n) 85
+
+abbrev eighty_five : ℕ
+eighty_five = 85
+
+flat : (f : ℕ → ℚ) (c : ℚ) (n : ℕ) → ((i : ℕ) → N.◌<◌ i n → f i ≡ c) → total f n ≡ nat n * c
+flat f c zero h = ring (reify atom) unfold alike in tt
+flat f c (suc n) h =
+    (λ i. flat f c n (λ i l. h i omega) i + h n omega i)
+    ∙ more (nat n) c ∙ ap (λ z. z * c) (sym (nat-add n 1) ∙ ap nat (let it : n N.+ 1 ≡ suc n = omega in it))
+  where
+    more : (n c : ℚ) → n * c + c ≡ (n + nat 1) * c
+    more n c = ring (reify atom) unfold alike in tt
+
+half_85 : value 21845 ≡ 1365 // 16
+half_85 = ring (reify atom) unfold alike in tt
+
+flat4 : (n i : ℕ) → N.◌<◌ i (256 N.* n) → (weight4 (row4 n) i ≡ 1365 // 16 * nat 84) × (mass4 (row4 n) i ≡ 1365 // 16 * nat 126)
+unfolding row4
+flat4 n i few =
+    let at = i N./ 256 N.* 144 in
+    let k = i % 256 in
+    let b : (j : ℕ) → N.◌<◌ j 144 → get_or (replicate (144 N.* n) 85) (at N.+ j) 0 ≡ eighty_five = λ j l. get_or-replicate eighty_five 0 (144 N.* n) (omega only (few, l)) in
+    let d_is : value (F4.d (replicate (144 N.* n) 85) at) ≡ 1365 // 16 = (λ i. value (b 0 omega i N.+ 256 N.* b 1 omega i)) ∙ half_85 in
+    let m_is : value (F4.dmin (replicate (144 N.* n) 85) at) ≡ 1365 // 16 = (λ i. value (b 2 omega i N.+ 256 N.* b 3 omega i)) ∙ half_85 in
+    let s_is : F4.scale (replicate (144 N.* n) 85) at (k N./ 32) ≡ 21 =
+      (λ i. cond (ltb (k N./ 32) 4) (b (4 N.+ k N./ 32) omega i % 64) (b (4 N.+ (k N./ 32 N.+ 4)) omega i % 16 N.+ b (4 N.+ (k N./ 32 N.- 4)) omega i N./ 64 N.* 16)) ∙ same _ 21 in
+    let n_is : F4.min_of (replicate (144 N.* n) 85) at (k N./ 32) ≡ 21 =
+      (λ i. cond (ltb (k N./ 32) 4) (b (4 N.+ (k N./ 32 N.+ 4)) omega i % 64) (b (4 N.+ (k N./ 32 N.+ 4)) omega i N./ 16 N.+ b (4 N.+ k N./ 32) omega i N./ 64 N.* 16)) ∙ same _ 21 in
+    let q_is : F4.quant (replicate (144 N.* n) 85) at k ≡ 5 =
+      (λ i. cond (ltb (k % 64) 32) (b (16 N.+ k N./ 64 N.* 32 N.+ k % 32) omega i % 16) (b (16 N.+ k N./ 64 N.* 32 N.+ k % 32) omega i N./ 16)) ∙ same _ 5 in
+    ((λ i. d_is i * nat (s_is i) * nat (q_is i) - m_is i * nat (n_is i)) ∙ ring (reify atom) unfold alike in tt,
+      (λ i. abs (d_is i * nat (s_is i) * nat (q_is i)) + abs (m_is i * nat (n_is i)))
+      ∙ (λ i. Ord.abs_of_nonneg ℚ_algebra (1365 // 16 * nat 21 * nat 5) (lin (//_nonneg 1 1) (reify atom) unfold follows in tt) i
+          + Ord.abs_of_nonneg ℚ_algebra (1365 // 16 * nat 21) (lin (//_nonneg 1 1) (reify atom) unfold follows in tt) i)
+      ∙ ring (reify atom) unfold alike in tt)
+  where
+    same : (t : Bool) (n : ℕ) → cond t n n ≡ n
+    same false n = refl
+    same true n = refl
+
+flat6 : (n i : ℕ) → N.◌<◌ i (256 N.* n) → weight6 (row6 n) i ≡ neg (1365 // 16 * nat 935)
+unfolding row6
+flat6 n i few =
+    let at = i N./ 256 N.* 210 in
+    let k = i % 256 in
+    let b : (j : ℕ) → N.◌<◌ j 210 → get_or (replicate (210 N.* n) 85) (at N.+ j) 0 ≡ eighty_five = λ j l. get_or-replicate eighty_five 0 (210 N.* n) (omega only (few, l)) in
+    let d_is : value (F6.d (replicate (210 N.* n) 85) at) ≡ 1365 // 16 = (λ i. value (b 208 omega i N.+ 256 N.* b 209 omega i)) ∙ half_85 in
+    let s_is : F6.scale (replicate (210 N.* n) 85) at k ≡ nat 85 = λ i. F6.signed_byte (b (192 N.+ k N./ 16) omega i) in
+    let l_is : F6.low (replicate (210 N.* n) 85) at k ≡ 5 =
+      (λ i. cond (ltb (k % 128) 64) (b (k N./ 128 N.* 64 N.+ k % 64) omega i % 16) (b (k N./ 128 N.* 64 N.+ k % 64) omega i N./ 16)) ∙ same _ 5 in
+    let h_is : F6.high (replicate (210 N.* n) 85) at k ≡ 1 =
+      (λ i. b (128 N.+ (k N./ 128 N.* 32 N.+ k % 32)) omega i N./ 4 ^ (k % 128 N./ 32) % 4) ∙ shifts (k % 128 N./ 32) omega in
+    (λ i. d_is i * s_is i * (nat (l_is i N.+ h_is i N.* 16) - nat 32)) ∙ ring (reify atom) unfold alike in tt
+  where
+    same : (t : Bool) (n : ℕ) → cond t n n ≡ n
+    same false n = refl
+    same true n = refl
+    shifts : (r : ℕ) → N.◌<◌ r 4 → 85 N./ 4 ^ r % 4 ≡ 1
+    shifts zero _ = refl
+    shifts (suc zero) _ = refl
+    shifts (suc (suc zero)) _ = refl
+    shifts (suc (suc (suc zero))) _ = refl
+    shifts (suc (suc (suc (suc r)))) l = absurd omega
+
+-- These rows meet every precondition, for up to 65536 blocks.
+pub rows_allowed : (n : ℕ) → N.◌≤◌ n 65536
+    → (length (ones (256 N.* n)) ≡ 256 N.* n) × (length (row4 n) ≡ 144 N.* n) × (length (row6 n) ≡ 210 N.* n)
+      × F4.AllFinite (row4 n) × F6.AllFinite (row6 n) × IsSized (ones (256 N.* n))
+unfolding row4 row6
+rows_allowed n _ = (ones_length _, length-replicate _ 85, length-replicate _ 85, same_bytes4 _ 85 omega, same_bytes6 _ 85 omega, ones_sized _)
+
+-- For 1 to 16 blocks, the sum without one of them is refused. m is the number of the others.
+pub refuses_skipped_block4 : (m : ℕ) (r : Float) → N.◌<◌ m 16 → val r ≡ nat (256 N.* m) * (1365 // 16 * nat 84)
+    → ¬ IsDot4 (row4 (suc m)) (ones (256 N.* suc m)) r
+refuses_skipped_block4 m r few is =
+    let n = 256 N.* suc m in
+    let more : nat n ≡ nat (256 N.* m) + nat 256 = ap nat (let it : n ≡ 256 N.* m N.+ 256 = omega in it) ∙ nat-add _ _ in
+    let top : nat n ≤ nat 4096 = nat_mono n 4096 omega in
+    far4 (row4 (suc m)) n r _ _ _ omega (flat _ _ n λ i l. (flat4 (suc m) i l).0) (flat _ _ n λ i l. (flat4 (suc m) i l).1) is
+      λ h. false_order (lin (h & down (nat (256 N.* m) * (1365 // 16 * nat 84) - nat n * (1365 // 16 * nat 84)) & more & top) (reify atom) unfold follows in tt)
+
+pub refuses_skipped_block6 : (m : ℕ) (r : Float) → N.◌<◌ m 16 → val r ≡ nat (256 N.* m) * neg (1365 // 16 * nat 935)
+    → ¬ IsDot6 (row6 (suc m)) (ones (256 N.* suc m)) r
+refuses_skipped_block6 m r few is =
+    let n = 256 N.* suc m in
+    let c = 1365 // 16 * nat 935 in
+    let more : nat n ≡ nat (256 N.* m) + nat 256 = ap nat (let it : n ≡ 256 N.* m N.+ 256 = omega in it) ∙ nat-add _ _ in
+    let top : nat n ≤ nat 4096 = nat_mono n 4096 omega in
+    let c_size : abs (neg c) ≡ c = Ord.abs-neg ℚ_algebra c ∙ Ord.abs_of_nonneg ℚ_algebra c (lin (//_nonneg 1 1) (reify atom) unfold follows in tt) in
+    far6 (row6 (suc m)) n r _ _ _ omega (flat _ (neg c) n (flat6 (suc m))) (flat _ c n λ i l. ap abs (flat6 (suc m) i l) ∙ c_size) is
+      λ h. false_order (lin (h & up (nat (256 N.* m) * neg c - nat n * neg c) & more & top) (reify atom) unfold follows in tt)
+
+-- ---- Preconditions, for whole families
+
+-- Finite activations of at most 65504, the largest that a half or most models hold, meet the condition on x.
+pub ordinary_allowed : (x : List Float) → ((i : ℕ) (v : Float) → get_elem? x i ≡ some v → IsFinite v × abs (val v) ≤ nat 65504) → IsSized x
+ordinary_allowed x h i v at = ((h i v at).0, ≤_trans _ _ _ (h i v at).1 (nat_mono 65504 (2 ^ 70) omega))

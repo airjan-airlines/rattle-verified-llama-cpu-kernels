@@ -1,0 +1,7 @@
+n=2048 scored=200 gap=129000 repeat=1
+table                          NLL     mean KL   median KL  rms dlogit  top-1=     sec
+exact f64                  1.34649   0.000e+00   0.000e+00   0.000e+00 200/200    11.3
+llama.cpp                  1.35033   5.213e-03   2.561e-03   1.334e-01 191/200    11.8
+llama.cpp drift x10        1.35485   6.257e-03   3.151e-03   1.292e-01 193/200    11.8
+llama.cpp drift x30        1.34438   8.319e-03   4.084e-03   1.489e-01 191/200    12.0
+llama.cpp drift x100       1.34739   3.570e-02   1.837e-02   2.867e-01 186/200    12.2

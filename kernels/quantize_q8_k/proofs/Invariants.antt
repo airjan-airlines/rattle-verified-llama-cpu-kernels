@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.quantize_q8_k.crate.given use peak-given, quantize_all-given, quantize_row-given, sums-given
+from Rattle.quantize_q8_k.specs use At, InRange, IsNear, IsSomeFirst, IsZero, IsQuantized, computed_quant, sum
+from Rattle.quantize_q8_k.types use BlockQ8K
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Float use Float
+from RattleIntegers.Integer use magnitude, ℤ
+from native.List use drop, length, take
+use reals.Rational.Rat as Q
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub peak {𝓁} : peak-given {𝓁, _}
+peak = record {
+  loop-i = λ now.
+      now.i ≤ length now.x.now × IsFinite now.max
+      × ((j : ℕ) (v : Float) → j < now.i → At now.x.now j v → Q.◌≤◌ (Q.abs (val v)) (Q.abs (val now.max)))
+      × (IsZero now.max ⊎ IsSomeFirst now.x.now now.max);
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub quantize_all {𝓁} : quantize_all-given {𝓁, _}
+quantize_all = record {
+  loop-i = λ now.
+      now.i ≤ 256
+      × ((j : ℕ) (q : ℤ) → j < now.i → At now.qs j q → InRange q)
+      × ((j : ℕ) (v : Float) (q : ℤ) → j < now.i → At now.x.now j v → At now.qs j q
+        → IsNear now.iscale v q × (q ≡ computed_quant now.iscale v));
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub sums {𝓁} : sums-given {𝓁, _}
+sums = record {
+  loop-j = λ now.
+      now.j ≤ 16 × ((i : ℕ) → i < now.j → At now.bsums i (sum (take 16 (drop (16 * i) now.qs.now))));
+  loop-j-measure = λ now. 16 - now.j;
+  loop-k = λ now.
+      now.k ≤ 16 × (now.sum ≡ sum (take now.k (drop (16 * now.j) now.qs.now)))
+      × (magnitude now.sum ≤ 128 * now.k);
+  loop-k-measure = λ now. 16 - now.k;
+}
+
+abbrev pub quantize_row {𝓁} : quantize_row-given {𝓁, _}
+quantize_row = record {
+  loop-i = λ now.
+      now.i ≤ length now.y.old × (length now.y.old ≡ length now.args.y.old)
+      × ((j : ℕ) (b : BlockQ8K) → j < now.i → At now.y.old j b
+        → IsQuantized (take 256 (drop (256 * j) now.x.now)) b.d b.qs b.bsums);
+  loop-i-measure = λ now. length now.y - now.i;
+}

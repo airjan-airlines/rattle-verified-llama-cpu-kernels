@@ -1,0 +1,302 @@
+-- That the contracts can be met by realistic rows, and that they refuse wrong outputs.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌, ◌≤◌ as ◌≤ℕ◌, ◌<◌ as ◌<ℕ◌
+from Rattle.rms_norm.crate.proofs.Inverse use abs_off, off_abs
+from Rattle.rms_norm.crate.proofs.Roots use Off
+from Rattle.rms_norm.crate.proofs.Mean use mean_of
+from Rattle.rms_norm.crate.proofs.Steps use Each, each_cons, each_nil
+from Rattle.rms_norm.crate.proofs.Sums use squares_nonneg
+from Rattle.rms_norm.specs use
+    AllFinite, EachNormal, EachNormalF32, EachWeighted, Near, Row, RowF32, Weights, absolute, absolute_f32, absolute_mul, normal,
+    radicand, relative, relative_f32, relative_mul, squares
+from RattleFloats.Ieee use Float, fin, inf, nan
+from RattleFloats.Proofs.Real use rat-add, rat-mul, rat_mono, rat_nonneg, rat_reflects, ℝ_algebra
+from RattleFloats.Rounds use real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, to_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite, val
+from RattleIntegers.Integer use negsuc, pos
+from native.List use get_elem?, length
+from reals.Analysis.Sqrt use inv_sqrt, inv_sqrt-mul-sqrt, sqrt, sqrt_unique
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use computes, nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use //_nonneg, mul_nonneg, ≤_antisymm
+use reals.Solver.Order as Ord
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The preconditions can be met
+
+-- Any 1 to 2^20 finite numbers, of any signs and sizes, zeros included, with any finite eps above 0
+pub any_row : (xs : List Float) (eps : Float)
+    → 1 ≤ℕ length xs
+    → length xs ≤ℕ 2 ^ 20
+    → AllFinite xs
+    → IsFinite eps
+    → Q.◌<◌ Q.𝟘 (val eps)
+    → Row xs eps
+any_row xs eps enough few finite own above =
+    let M₀ = mul_nonneg _ _ (squares_nonneg xs) (//_nonneg 1 (length xs)) in
+    (enough, few, finite, own, S.lin above (reify atom) unfold follows in tt,
+      S.lin (M₀ S.& above) (reify atom) unfold follows in tt)
+
+-- The same with upstream's steps, if the numbers are at most 2^63 in size and eps is from 2^-100 to 2^126
+pub any_row_f32 : (xs : List Float) (eps : Float)
+    → 1 ≤ℕ length xs
+    → length xs ≤ℕ 2 ^ 20
+    → AllFinite xs
+    → Each (λ x. Q.◌≤◌ (Q.abs (val x)) (nat (2 ^ 63))) xs
+    → IsFinite eps
+    → Q.◌≤◌ (1 // (2 ^ 100)) (val eps)
+    → Q.◌≤◌ (val eps) (nat (2 ^ 126))
+    → RowF32 xs eps
+any_row_f32 xs eps enough few finite small own low high =
+    let M₀ = mul_nonneg _ _ (squares_nonneg xs) (//_nonneg 1 (length xs)) in
+    (enough, few, finite, small, own, S.lin low (reify atom) unfold follows in tt, high,
+      S.lin (M₀ S.& low) (reify atom) unfold follows in tt)
+
+-- With eps = 0 a row is let in if its sum of squares isn't 0.
+pub no_eps : (xs : List Float) (eps : Float)
+    → 1 ≤ℕ length xs
+    → length xs ≤ℕ 2 ^ 20
+    → AllFinite xs
+    → IsFinite eps
+    → val eps ≡ Q.𝟘
+    → Q.◌<◌ Q.𝟘 (mean_of (squares xs) (length xs))
+    → Row xs eps
+no_eps xs eps enough few finite own none above =
+    (enough, few, finite, own, S.lin none (reify atom) unfold follows in tt,
+      S.lin (above S.& none) (reify atom) unfold follows in tt)
+
+-- ---- The bounds as numbers
+
+pub bound_4096 : Q.◌≤◌ (relative 4096) (59605 // (10 ^ 12)) × Q.◌≤◌ (relative_f32 4096) (268223 // (10 ^ 12))
+bound_4096 = (S.lin (//_nonneg 0 1) (reify atom) unfold follows in tt, S.lin (//_nonneg 0 1) (reify atom) unfold follows in tt)
+
+pub bound_longest : Q.◌≤◌ (relative (2 ^ 20)) (59664 // (10 ^ 12)) × Q.◌≤◌ (relative_f32 (2 ^ 20)) (268281 // (10 ^ 12))
+bound_longest = (S.lin (//_nonneg 0 1) (reify atom) unfold follows in tt, S.lin (//_nonneg 0 1) (reify atom) unfold follows in tt)
+
+-- ---- Wrong outputs: the row [1, 7] with eps = 11. The mean square is 25 and the root is 6, so the answers are 1/6 and 7/6.
+
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+abbrev pub seven : Float
+seven = fin false 7 (pos 0)
+
+abbrev pub eleven : Float
+eleven = fin false 11 (pos 0)
+
+abbrev pub xs : List Float
+xs = [ one, seven ]
+
+both : (P : Float → Type 0) → P one → P seven → Each P xs
+both P p q = each_cons P one [ seven ] p (each_cons P seven [] q (each_nil P))
+
+-- The row meets `requires`, for all functions.
+pub met : Row xs eleven
+met = (omega, omega, both IsFinite tt tt, tt, unfold val computes in tt, λ h. unfold val computes in h)
+
+pub met_f32 : RowF32 xs eleven
+met_f32 =
+    (omega, omega, both IsFinite tt tt,
+      both (λ x. Q.◌≤◌ (Q.abs (val x)) (nat (2 ^ 63))) (unfold val computes in tt) (unfold val computes in tt),
+      tt, unfold val computes in tt, unfold val computes in tt, unfold val computes in tt)
+
+pub met_weights : Weights xs
+met_weights =
+    both (λ x. IsFinite x × Q.◌≤◌ (Q.abs (val x)) (nat (2 ^ 100))) (tt, unfold val computes in tt) (tt, unfold val computes in tt)
+
+root_is : inv_sqrt (radicand xs eleven) ≡ rat (1 // 6)
+root_is =
+    let q = radicand xs eleven in
+    let square : rat {R = ℝ} (6 // 1) * rat (6 // 1) ≡ rat q = sym (rat-mul (6 // 1) (6 // 1)) ∙ ap rat squared in
+    let s : sqrt (rat q) ≡ rat (6 // 1) = sqrt_unique (rat q) (rat (6 // 1)) (rat_nonneg _ (//_nonneg 6 1)) square in
+    let e : inv_sqrt q * sqrt (rat q) ≡ 𝟙 = inv_sqrt-mul-sqrt q (λ h. unfold val computes in h) in
+    go (inv_sqrt q) (subst (λ s. inv_sqrt q * s ≡ 𝟙) s e)
+  where
+    squared : Q.◌*◌ (6 // 1) (6 // 1) ≡ radicand xs eleven
+    squared = ≤_antisymm _ _ (unfold val computes in tt) (unfold val computes in tt)
+
+    go : (i : ℝ) → i * rat (6 // 1) ≡ 𝟙 → i ≡ rat (1 // 6)
+    go i e = to_≡ (lin (of_≡ e) (reify atom) (unfold follows in tt))
+
+-- What the bounds say of a result, as rational numbers: it is within 2^-20 of the exact answer v.
+abbrev pub Pinned : ℚ → Float → Type 0
+Pinned v y = IsFinite y × (Q.◌≤◌ (val y) (Q.◌+◌ v (1 // (2 ^ 20)))) × (Q.◌≤◌ v (Q.◌+◌ (val y) (1 // (2 ^ 20))))
+
+pinned : (rel least v : ℚ) (r : ℝ) (y : Float)
+    → r ≡ rat v
+    → Q.◌≤◌ Q.𝟘 v
+    → Q.◌≤◌ (Q.◌+◌ (Q.◌*◌ rel v) least) (1 // (2 ^ 20))
+    → Near rel least r y
+    → Pinned v y
+pinned rel least v r y e v₀ small (own, near) =
+    let near' = subst (λ r. abs (real y - r) ≤ rat rel * abs r + rat least) e near in
+    let size : abs (rat {R = ℝ} v) ≡ rat v = Ord.abs_of_nonneg ℝ_algebra (rat v) (rat_nonneg _ v₀) in
+    let whole : rat rel * abs (rat v) + rat least ≡ rat (Q.◌+◌ (Q.◌*◌ rel v) least) =
+      ap (λ t. rat rel * t + rat least) size ∙ ap (λ t. t + rat least) (sym (rat-mul rel v)) ∙ sym (rat-add _ least) in
+    let off = abs_off _ _ _ (subst (λ t. abs (real y - rat v) ≤ t) whole near') in
+    let tiny = rat_mono _ _ small in
+    (own,
+      rat_reflects _ _ (lin (off.0 & tiny & of_≡ (rat-add v (1 // (2 ^ 20)))) (reify atom) unfold follows in tt),
+      rat_reflects _ _ (lin (off.1 & tiny & of_≡ (rat-add (val y) (1 // (2 ^ 20)))) (reify atom) unfold follows in tt))
+
+at_one : normal xs eleven one ≡ rat (1 // 6)
+at_one = ap (λ i. real one * i) root_is ∙ sym (rat-mul (val one) (1 // 6)) ∙ ap rat same
+  where
+    same : Q.◌*◌ (val one) (1 // 6) ≡ 1 // 6
+    same = ≤_antisymm _ _ (unfold val computes in tt) (unfold val computes in tt)
+
+at_seven : normal xs eleven seven ≡ rat (7 // 6)
+at_seven = ap (λ i. real seven * i) root_is ∙ sym (rat-mul (val seven) (1 // 6)) ∙ ap rat same
+  where
+    same : Q.◌*◌ (val seven) (1 // 6) ≡ 7 // 6
+    same = ≤_antisymm _ _ (unfold val computes in tt) (unfold val computes in tt)
+
+-- Whatever row either contract accepts here has as many entries as xs, the first beside 1/6 and the second beside 7/6.
+abbrev pub Right : List Float → Type 0
+Right ys =
+    (length ys ≡ 2) × ((y : Float) → get_elem? ys 0 ≡ some y → Pinned (1 // 6) y)
+    × ((y : Float) → get_elem? ys 1 ≡ some y → Pinned (7 // 6) y)
+
+pub only_right : (ys : List Float) → EachNormal xs eleven ys → Right ys
+only_right ys (long, each) =
+    (long, λ y out. pinned _ _ (1 // 6) _ y at_one (unfold computes in tt) (unfold computes in tt) (each 0 one y refl out),
+      λ y out. pinned _ _ (7 // 6) _ y at_seven (unfold computes in tt) (unfold computes in tt) (each 1 seven y refl out))
+
+pub only_right_f32 : (ys : List Float) → EachNormalF32 xs eleven ys → Right ys
+only_right_f32 ys (long, each) =
+    (long, λ y out. pinned _ _ (1 // 6) _ y at_one (unfold computes in tt) (unfold computes in tt) (each 0 one y refl out),
+      λ y out. pinned _ _ (7 // 6) _ y at_seven (unfold computes in tt) (unfold computes in tt) (each 1 seven y refl out))
+
+abbrev pub Refused : List Float → Type 0
+Refused ys = (¬ (EachNormal xs eleven ys)) × (¬ (EachNormalF32 xs eleven ys))
+
+refused : (ys : List Float) → ¬ (Right ys) → Refused ys
+refused ys never = (λ h. never (only_right ys h), λ h. never (only_right_f32 ys h))
+
+low : (ys : List Float) (y : Float) → get_elem? ys 0 ≡ some y → ¬ (Pinned (1 // 6) y) → Refused ys
+low ys y at never = refused ys λ h. never (h.1 y at)
+
+high : (ys : List Float) (y : Float) → get_elem? ys 1 ≡ some y → ¬ (Pinned (7 // 6) y) → Refused ys
+high ys y at never = refused ys λ h. never (h.2 y at)
+
+abbrev pub sixth : Float
+sixth = fin false 11184811 (negsuc 25)
+
+abbrev pub seven_sixths : Float
+seven_sixths = fin false 9786709 (negsuc 22)
+
+one_two : ¬ (◌≡◌ {A = ℕ} 1 2)
+one_two e = omega only e
+
+pub zeros_refused : Refused [ fin false 0 (pos 0), fin false 0 (pos 0) ]
+zeros_refused = low [ fin false 0 (pos 0), fin false 0 (pos 0) ] (fin false 0 (pos 0)) refl λ h. unfold val computes in h.2
+
+pub last_dropped_refused : Refused [ sixth ]
+last_dropped_refused = refused [ sixth ] λ h. absurd (one_two h.0)
+
+pub last_not_written_refused : Refused [ sixth, fin false 0 (pos 0) ]
+last_not_written_refused = high [ sixth, fin false 0 (pos 0) ] (fin false 0 (pos 0)) refl λ h. unfold val computes in h.2
+
+pub nan_refused : Refused [ sixth, nan false true 0 ]
+nan_refused = high [ sixth, nan false true 0 ] (nan false true 0) refl λ h. h.0
+
+pub infinity_refused : Refused [ sixth, inf false ]
+infinity_refused = high [ sixth, inf false ] (inf false) refl λ h. h.0
+
+pub next_index_refused : Refused [ seven_sixths, seven_sixths ]
+next_index_refused = low [ seven_sixths, seven_sixths ] seven_sixths refl λ h. unfold val computes in h.1
+
+pub index_before_refused : Refused [ sixth, sixth ]
+index_before_refused = high [ sixth, sixth ] sixth refl λ h. unfold val computes in h.2
+
+pub argument_refused : Refused xs
+argument_refused = low xs one refl λ h. unfold val computes in h.1
+
+pub negated_refused : Refused [ fin true 11184811 (negsuc 25), fin true 9786709 (negsuc 22) ]
+negated_refused = low [ fin true 11184811 (negsuc 25), fin true 9786709 (negsuc 22) ] (fin true 11184811 (negsuc 25)) refl λ h. unfold val computes in h.2
+
+-- 1/5: the root of the mean alone
+pub no_eps_refused : Refused [ fin false 13421773 (negsuc 25), fin false 11744051 (negsuc 22) ]
+no_eps_refused = low [ fin false 13421773 (negsuc 25), fin false 11744051 (negsuc 22) ] (fin false 13421773 (negsuc 25)) refl λ h. unfold val computes in h.1
+
+-- 1/36
+pub no_root_refused : Refused [ fin false 14913081 (negsuc 28), fin false 13048946 (negsuc 25) ]
+no_root_refused = low [ fin false 14913081 (negsuc 28), fin false 13048946 (negsuc 25) ] (fin false 14913081 (negsuc 28)) refl λ h. unfold val computes in h.2
+
+-- 1/√61: the sum in place of the mean
+pub no_mean_refused : Refused [ fin false 8592397 (negsuc 25), fin false 7518347 (negsuc 22) ]
+no_mean_refused = low [ fin false 8592397 (negsuc 25), fin false 7518347 (negsuc 22) ] (fin false 8592397 (negsuc 25)) refl λ h. unfold val computes in h.2
+
+-- ---- Times weights: with [3, 1] the answers are 1/2 and 7/6.
+
+abbrev pub ws : List Float
+ws = [ fin false 3 (pos 0), one ]
+
+pub only_right_weighted : (ys : List Float) (y : Float) → EachWeighted xs ws eleven ys → get_elem? ys 0 ≡ some y → Pinned (1 // 2) y
+only_right_weighted ys y (_, each) out =
+    pinned _ _ (1 // 2) _ y half (unfold computes in tt) (unfold val computes in tt) (each 0 one _ y refl refl out)
+  where
+    same : Q.◌*◌ (1 // 6) (val (fin false 3 (pos 0))) ≡ 1 // 2
+    same = ≤_antisymm _ _ (unfold val computes in tt) (unfold val computes in tt)
+
+    half : normal xs eleven one * real (fin false 3 (pos 0)) ≡ rat (1 // 2)
+    half = ap (λ t. t * real (fin false 3 (pos 0))) at_one ∙ sym (rat-mul (1 // 6) (val (fin false 3 (pos 0)))) ∙ ap rat same
+
+pub weight_dropped_refused : ¬ (EachWeighted xs ws eleven [ sixth, seven_sixths ])
+weight_dropped_refused h = let p = only_right_weighted [ sixth, seven_sixths ] sixth h refl in unfold val computes in p.2
+
+pub weighted_zeros_refused : ¬ (EachWeighted xs ws eleven [ fin false 0 (pos 0), fin false 0 (pos 0) ])
+weighted_zeros_refused h = let p = only_right_weighted [ fin false 0 (pos 0), fin false 0 (pos 0) ] (fin false 0 (pos 0)) h refl in unfold val computes in p.2
+
+pub weighted_nan_refused : ¬ (EachWeighted xs ws eleven [ nan false true 0, seven_sixths ])
+weighted_nan_refused h = (only_right_weighted [ nan false true 0, seven_sixths ] (nan false true 0) h refl).0
+
+pub weighted_short_refused : ¬ (EachWeighted xs ws eleven [ fin false 1 (negsuc 0) ])
+weighted_short_refused h = absurd (one_two h.0)
+
+-- ---- The right answers, rounded to f32, are accepted.
+
+near_of : (rel least v : ℚ) (r : ℝ) (y : Float)
+    → r ≡ rat v
+    → Q.◌≤◌ Q.𝟘 v
+    → IsFinite y
+    → Q.◌≤◌ (val y) (Q.◌+◌ v (Q.◌+◌ (Q.◌*◌ rel v) least))
+    → Q.◌≤◌ v (Q.◌+◌ (val y) (Q.◌+◌ (Q.◌*◌ rel v) least))
+    → Near rel least r y
+near_of rel least v r y e v₀ own up down =
+    let E = Q.◌+◌ (Q.◌*◌ rel v) least in
+    let size : abs (rat {R = ℝ} v) ≡ rat v = Ord.abs_of_nonneg ℝ_algebra (rat v) (rat_nonneg _ v₀) in
+    let whole : rat rel * abs (rat v) + rat least ≡ rat E =
+      ap (λ t. rat rel * t + rat least) size ∙ ap (λ t. t + rat least) (sym (rat-mul rel v)) ∙ sym (rat-add _ least) in
+    let near = off_abs (rat E) (real y) (rat v)
+      (lin (rat_mono _ _ up & of_≡ (rat-add v E)) (reify atom) unfold follows in tt,
+        lin (rat_mono _ _ down & of_≡ (rat-add (val y) E)) (reify atom) unfold follows in tt) in
+    (own, subst (λ r. abs (real y - r) ≤ rat rel * abs r + rat least) (sym e)
+      (subst (λ t. abs (real y - rat v) ≤ t) (sym whole) near))
+
+pub right_accepted : EachNormal xs eleven [ sixth, seven_sixths ]
+right_accepted = (refl, go)
+  where
+    go : (i : ℕ) (x y : Float) → get_elem? xs i ≡ some x → get_elem? [ sixth, seven_sixths ] i ≡ some y
+      → Near (relative 2) absolute (normal xs eleven x) y
+    go zero x y at out =
+        let e : one ≡ x = cc only at in
+        let f : sixth ≡ y = cc only out in
+        subst (λ x. Near (relative 2) absolute (normal xs eleven x) y) e
+          (subst (Near (relative 2) absolute (normal xs eleven one)) f
+            (near_of _ _ (1 // 6) _ sixth at_one (unfold computes in tt) tt (unfold val computes in tt) (unfold val computes in tt)))
+    go (suc zero) x y at out =
+        let e : seven ≡ x = cc only at in
+        let f : seven_sixths ≡ y = cc only out in
+        subst (λ x. Near (relative 2) absolute (normal xs eleven x) y) e
+          (subst (Near (relative 2) absolute (normal xs eleven seven)) f
+            (near_of _ _ (7 // 6) _ seven_sixths at_seven (unfold computes in tt) tt (unfold val computes in tt) (unfold val computes in tt)))
+    go (suc (suc i)) x y at out = absurd (cc only at)

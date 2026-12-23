@@ -1,0 +1,209 @@
+-- 1 / √R from a number r near R, over plain reals: a root, a rounding, a quotient and a rounding.
+--
+-- s stands for √R and i for 1 / √R, so i s = 1. d is half the relative error of r, v is the unit of the format, κ is
+-- above both, and terms with κ² are what is left of products of errors.
+from Prim.Native.Nat use ℕ
+from RattleFloats.Proofs.Real use rat_nonneg, ℝ_algebra
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, ◌&◌, ◌✕◌
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Field.Size use mul_cancel
+from reals.Rational.Rat use ◌//◌
+from reals.Rational.RatLaws use //_nonneg
+from reals.Solver.Linear use square_nonneg
+use reals.Solver.Order as Ord
+from std.Path use sym, subst, ◌≡◌
+
+abbrev pub Off : ℝ → ℝ → ℝ → Type 0
+Off e a b = (a ≤ b + e) × (b ≤ a + e)
+
+pub Off-widen : (e e' a b : ℝ) → e ≤ e' → Off e a b → Off e' a b
+Off-widen e e' a b l h =
+    (lin (h.0 & l) (reify atom) unfold follows in tt, lin (h.1 & l) (reify atom) unfold follows in tt)
+
+-- ρ is r's root rounded down to a step σ, and g₀ lies between ρ and ρ + σ.
+pub root_off : (d c r s ρ g₀ σ : ℝ)
+    → 𝟘 ≤ d
+    → 𝟘 ≤ c
+    → d + c ≤ 𝟙
+    → (d + c) * (d + c) ≤ c + c
+    → 𝟘 ≤ s
+    → 𝟘 ≤ ρ
+    → 𝟘 ≤ σ
+    → Off ((d + d) * (s * s)) r (s * s)
+    → (ρ * ρ ≤ r) × (r ≤ (ρ + σ) * (ρ + σ))
+    → (ρ ≤ g₀) × (g₀ ≤ ρ + σ)
+    → Off ((d + c) * s + σ) g₀ s
+root_off d c r s ρ g₀ σ D C l q S P Σ off square between =
+    let upper = Ord.≤_of_squares ℝ_algebra ρ ((𝟙 + d) * s) (go₀ d s D S) (go₁ d r s ρ off.0 square.0) in
+    let lower =
+      Ord.≤_of_squares ℝ_algebra ((𝟙 - (d + c)) * s) (ρ + σ) (lin (P & Σ) (reify atom) unfold follows in tt)
+        (go₂ d c r s ρ σ q off.1 square.1) in
+    (lin (upper & between.1 & C ✕ S) (reify atom) unfold follows in tt,
+      lin (lower & between.0) (reify atom) unfold follows in tt)
+  where
+    go₀ : (d s : ℝ) → 𝟘 ≤ d → 𝟘 ≤ s → 𝟘 ≤ (𝟙 + d) * s
+    go₀ d s D S = lin (S & D ✕ S) (reify atom) unfold follows in tt
+
+    go₁ : (d r s ρ : ℝ)
+        → r ≤ s * s + (d + d) * (s * s)
+        → ρ * ρ ≤ r
+        → ρ * ρ ≤ (𝟙 + d) * s * ((𝟙 + d) * s)
+    go₁ d r s ρ h k = lin (h & k & square_nonneg ℝ_algebra (d * s)) (reify atom) unfold follows in tt
+
+    go₂ : (d c r s ρ σ : ℝ)
+        → (d + c) * (d + c) ≤ c + c
+        → s * s ≤ r + (d + d) * (s * s)
+        → r ≤ (ρ + σ) * (ρ + σ)
+        → (𝟙 - (d + c)) * s * ((𝟙 - (d + c)) * s) ≤ (ρ + σ) * (ρ + σ)
+    go₂ d c r s ρ σ q h k =
+        lin (h & k & q ✕ square_nonneg ℝ_algebra s) (reify atom) unfold follows in tt
+
+-- The quotient 1 / g for 1 / s
+pub inverse_off : (a c g s z i : ℝ)
+    → 𝟘 ≤ a
+    → a ≤ rat (1 // 2)
+    → 𝟘 ≤ c
+    → rat (2 // 1) * (a * a) ≤ c
+    → z * g ≡ 𝟙
+    → i * s ≡ 𝟙
+    → ¬ (g ≤ 𝟘)
+    → ¬ (s ≤ 𝟘)
+    → Off (a * s) g s
+    → Off ((a + c) * i) z i
+inverse_off a c g s z i A half C more e E G Sp h =
+    let S : 𝟘 ≤ s = lin Sp (reify atom) unfold follows in tt in
+    let room = go a c A half C more in
+    let part : a * s ≤ (a + c) * g = go₀ a c g s A C S room h.1 in
+    (mul_cancel g _ _ G (mul_cancel s _ _ Sp (up a c g s z i part h.1 e E)),
+      mul_cancel g _ _ G (mul_cancel s _ _ Sp (down a c g s z i part h.0 e E)))
+  where
+    go : (a c : ℝ) → 𝟘 ≤ a → a ≤ rat (1 // 2) → 𝟘 ≤ c → rat (2 // 1) * (a * a) ≤ c → a ≤ (a + c) * (𝟙 - a)
+    go a c A half C more = lin (half ✕ C & more) (reify atom) unfold follows in tt
+
+    go₀ : (a c g s : ℝ) → 𝟘 ≤ a → 𝟘 ≤ c → 𝟘 ≤ s → a ≤ (a + c) * (𝟙 - a) → s ≤ g + a * s → a * s ≤ (a + c) * g
+    go₀ a c g s A C S room h = lin (room ✕ S & h ✕ A & h ✕ C) (reify atom) unfold follows in tt
+
+    up : (a c g s z i : ℝ)
+        → a * s ≤ (a + c) * g
+        → s ≤ g + a * s
+        → z * g ≡ 𝟙
+        → i * s ≡ 𝟙
+        → s * (g * z) ≤ s * (g * (i + (a + c) * i))
+    up a c g s z i part h e E =
+        lin (part & h & multiple s (of_≡ e) & multiple (g * (𝟙 + (a + c))) (of_≡ E)) (reify atom) unfold follows in tt
+
+    down : (a c g s z i : ℝ)
+        → a * s ≤ (a + c) * g
+        → g ≤ s + a * s
+        → z * g ≡ 𝟙
+        → i * s ≡ 𝟙
+        → s * (g * i) ≤ s * (g * (z + (a + c) * i))
+    down a c g s z i part h e E =
+        lin (part & h & multiple s (of_≡ e) & multiple (g * (𝟙 - (a + c))) (of_≡ E)) (reify atom) unfold follows in tt
+
+-- Two errors in a row, for numbers of at least 0, where the absolute part is a small part of x too
+pub chain : (a b c h k t a' x y z : ℝ)
+    → 𝟘 ≤ b
+    → b ≤ 𝟙
+    → a * b ≤ c
+    → 𝟘 ≤ x
+    → 𝟘 ≤ h
+    → h + h + k ≤ t * x
+    → a + b + c + t ≤ a'
+    → Off (a * x + h) y x
+    → Off (b * y + k) z y
+    → Off (a' * x) z x
+chain a b c h k t a' x y z B B' C X H T A p q =
+    (lin (p.0 & p.1 & q.0 & q.1 & B ✕ p.0 & B ✕ p.1 & C ✕ X & B' ✕ H & T & A ✕ X) (reify atom) unfold follows in tt,
+      lin (p.0 & p.1 & q.0 & q.1 & B ✕ p.0 & B ✕ p.1 & C ✕ X & B' ✕ H & T & A ✕ X) (reify atom) unfold follows in tt)
+
+-- The same for numbers of any sign, with the absolute part kept. A is the size of x, and Y that of y.
+pub chain_signed : (a b c h k h' x y z A Y : ℝ)
+    → 𝟘 ≤ b
+    → a * b ≤ c
+    → 𝟘 ≤ A
+    → h + k + b * h ≤ h'
+    → (x ≤ A) × (neg x ≤ A)
+    → ((u : ℝ) → y ≤ u → neg y ≤ u → Y ≤ u)
+    → Off (a * A + h) y x
+    → Off (b * Y + k) z y
+    → Off ((a + b + c) * A + h') z x
+chain_signed a b c h k h' x y z A Y B C A0 H own size p q =
+    let s =
+      size (A + (a * A + h)) (lin (own & p) (reify atom) unfold follows in tt)
+        (lin (own & p) (reify atom) unfold follows in tt) in
+    (lin (p.0 & q.0 & B ✕ s & C ✕ A0 & H) (reify atom) unfold follows in tt,
+      lin (p.1 & q.1 & B ✕ s & C ✕ A0 & H) (reify atom) unfold follows in tt)
+
+-- An approximate factor times an exact one of size V
+pub times_exact : (e y x v V : ℝ)
+    → 𝟘 ≤ e
+    → (v ≤ V) × (neg v ≤ V)
+    → Off e y x
+    → Off (e * V) (y * v) (x * v)
+times_exact e y x v V E own p =
+    let u : y - x ≤ e = lin (p.0) (reify atom) unfold follows in tt in
+    let l : neg (y - x) ≤ e = lin (p.1) (reify atom) unfold follows in tt in
+    (go y x v e V u l own, go' y x v e V u l own)
+  where
+    go : (y x v e V : ℝ) → y - x ≤ e → neg (y - x) ≤ e → (v ≤ V) × (neg v ≤ V) → y * v ≤ x * v + e * V
+    go y x v e V u l own = lin (u ✕ own.1 & l ✕ own.0) (reify atom) unfold follows in tt
+
+    go' : (y x v e V : ℝ) → y - x ≤ e → neg (y - x) ≤ e → (v ≤ V) × (neg v ≤ V) → x * v ≤ y * v + e * V
+    go' y x v e V u l own = lin (u ✕ own.0 & l ✕ own.1) (reify atom) unfold follows in tt
+
+-- Sizes of the products of errors, where q = κ²
+below_product : (κ q a b m : ℝ) → κ * κ ≡ q → 𝟘 ≤ κ → 𝟘 ≤ b → 𝟘 ≤ m → a ≤ m * κ → b ≤ κ → a * b ≤ m * q
+below_product κ q a b m sq K B M h k =
+    let l : 𝟘 ≤ m * (κ * (κ - b)) = step m κ b M K k in
+    lin (of_≡ sq & h ✕ B & l & multiple m (of_≡ sq)) (reify atom) unfold follows in tt
+  where
+    step : (m κ b : ℝ) → 𝟘 ≤ m → 𝟘 ≤ κ → b ≤ κ → 𝟘 ≤ m * (κ * (κ - b))
+    step m κ b M K k =
+        let l : 𝟘 ≤ κ * (κ - b) = lin (K ✕ k) (reify atom) unfold follows in tt in
+        lin (M ✕ l) (reify atom) unfold follows in tt
+
+-- c for i = 1 / s, where g₀ and z are exact and g and c are rounded with v and η
+pub root_quotient : (κ q d v η σ r s i ρ g₀ g z c : ℝ)
+    → (𝟘 ≤ κ) × (κ ≤ rat (1 // 1024)) × (κ * κ ≡ q)
+    → (𝟘 ≤ d) × (d ≤ κ)
+    → (𝟘 ≤ v) × (v ≤ κ)
+    → (𝟘 ≤ σ) × (𝟘 ≤ η) × (σ + σ + η ≤ q * s) × (η ≤ q * i)
+    → (𝟘 ≤ s) × ¬ (s ≤ 𝟘) × (𝟘 ≤ i) × (i * s ≡ 𝟙)
+    → Off ((d + d) * (s * s)) r (s * s)
+    → 𝟘 ≤ ρ
+    → (ρ * ρ ≤ r) × (r ≤ (ρ + σ) * (ρ + σ))
+    → (ρ ≤ g₀) × (g₀ ≤ ρ + σ)
+    → Off (v * g₀ + η) g g₀
+    → ¬ (g ≤ 𝟘)
+    → z * g ≡ 𝟙
+    → Off (v * z + η) c z
+    → Off ((d + v + v + rat (30 // 1) * q) * i) c i
+root_quotient κ q d v η σ r s i ρ g₀ g z c (K, K', sq) (D, D') (V, V') (Σ, H, small, small') (S, Sp, I, one) off P square between rg G quotient rc =
+    let Q : 𝟘 ≤ q = subst (λ z. 𝟘 ≤ z) sq (square_nonneg ℝ_algebra κ) in
+    let q_small : q ≤ rat (1 // 1024) * κ = lin (of_≡ sq & K ✕ K') (reify atom) unfold follows in tt in
+    let d_small : d + q ≤ rat (1025 // 1024) * κ = lin (D' & q_small) (reify atom) unfold follows in tt in
+    let d_all : 𝟘 ≤ d + q = lin (D & Q) (reify atom) unfold follows in tt in
+    let twice : (d + q) * (d + q) ≤ q + q = double κ q (d + q) sq K d_all d_small Q in
+    let two : (d + q) * v ≤ rat (2 // 1) * q =
+      below_product κ q (d + q) v (rat (2 // 1)) sq K V (of 2) (lin (d_small & K) (reify atom) unfold follows in tt) V' in
+    let nine = square_small κ q (d + v + rat (5 // 1) * q) sq K (lin (D & V & Q) (reify atom) unfold follows in tt)
+      (lin (D' & V' & q_small & K) (reify atom) unfold follows in tt) in
+    let four : (d + v + rat (5 // 1) * q + rat (18 // 1) * q) * v ≤ rat (4 // 1) * q =
+      below_product κ q _ v (rat (4 // 1)) sq K V (of 4) (lin (D' & V' & q_small & K) (reify atom) unfold follows in tt) V' in
+    let a₁ = root_off d q r s ρ g₀ σ D Q (lin (D' & q_small & K' & K) (reify atom) unfold follows in tt) twice S P Σ off square between in
+    let a₂ : Off ((d + v + rat (5 // 1) * q) * s) g s =
+      chain (d + q) v (rat (2 // 1) * q) σ η q _ s g₀ g V (lin (V' & K') (reify atom) unfold follows in tt) two S Σ small (lin (Q) (reify atom) unfold follows in tt) a₁ rg in
+    let a₃ = inverse_off (d + v + rat (5 // 1) * q) (rat (18 // 1) * q) g s z i (lin (D & V & Q) (reify atom) unfold follows in tt) (lin (D' & V' & q_small & K' & K) (reify atom) unfold follows in tt) (lin (Q) (reify atom) unfold follows in tt) nine quotient one G Sp a₂ in
+    chain (d + v + rat (5 // 1) * q + rat (18 // 1) * q) v (rat (4 // 1) * q) 𝟘 η q _ i z c V (lin (V' & K') (reify atom) unfold follows in tt) four I (rat_nonneg _ (//_nonneg 0 1)) (lin (small') (reify atom) unfold follows in tt) (lin (Q) (reify atom) unfold follows in tt) (Off-widen _ _ _ _ (lin Q (reify atom) unfold follows in tt) a₃) rc
+  where
+    of : (n : ℕ) → 𝟘 {R = ℝ} ≤ rat (n // 1)
+    of n = rat_nonneg _ (//_nonneg n 1)
+
+    double : (κ q b : ℝ) → κ * κ ≡ q → 𝟘 ≤ κ → 𝟘 ≤ b → b ≤ rat (1025 // 1024) * κ → 𝟘 ≤ q → b * b ≤ q + q
+    double κ q b sq K B h Q = lin (of_≡ sq & h ✕ B & h ✕ K & Q) (reify atom) unfold follows in tt
+
+    square_small : (κ q b : ℝ) → κ * κ ≡ q → 𝟘 ≤ κ → 𝟘 ≤ b → b ≤ rat (3 // 1) * κ → rat (2 // 1) * (b * b) ≤ rat (18 // 1) * q
+    square_small κ q b sq K B h = lin (of_≡ sq & h ✕ B & h ✕ K) (reify atom) unfold follows in tt

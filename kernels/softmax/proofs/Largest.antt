@@ -1,0 +1,100 @@
+-- The loop that finds the largest element. Any scan for a maximum may copy it.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.softmax.crate.proofs.Filling use same_element
+from Rattle.softmax.specs.Steps use IsLargest
+from RattleFloats.Ieee use Float, fin, inf, is_nan, le, lt, nan
+from RattleFloats.Proofs.Bounds use T_of_true, true_of_T
+from RattleFloats.Proofs.Compare use le_iff
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite
+from RattleSep.Proofs.Ieee.Chain use le_of_not-lt, lt_of_lt_of_le
+from native.List use get_elem?, length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from reals.Rational.RatLaws use ≤_trans
+from std.Bool use Bool, false, false≢true, not, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+le_chain : (x y z : Float) → le x y ≡ true → le y z ≡ true → le x z ≡ true
+le_chain (fin s m e) (fin t n d) (fin u k c) h k' =
+    let p = (le_iff (fin s m e) (fin t n d) tt tt).0 (T_of_true _ h) in
+    let q = (le_iff (fin t n d) (fin u k c) tt tt).0 (T_of_true _ k') in
+    true_of_T _ ((le_iff (fin s m e) (fin u k c) tt tt).1 (≤_trans _ _ _ p q))
+le_chain (nan _ _ _) _ _ h _ = absurd (false≢true h)
+le_chain (inf _) (nan _ _ _) _ h _ = absurd (false≢true h)
+le_chain (fin _ _ _) (nan _ _ _) _ h _ = absurd (false≢true h)
+le_chain (inf _) (inf _) (nan _ _ _) _ h = absurd (false≢true h)
+le_chain (inf _) (fin _ _ _) (nan _ _ _) _ h = absurd (false≢true h)
+le_chain (fin _ _ _) (inf _) (nan _ _ _) _ h = absurd (false≢true h)
+le_chain (fin _ _ _) (fin _ _ _) (nan _ _ _) _ h = absurd (false≢true h)
+le_chain (inf s) (inf t) (inf u) h k = grind_qf
+le_chain (inf s) (inf t) (fin _ _ _) h k = grind_qf
+le_chain (inf s) (fin _ _ _) (inf u) h k = grind_qf
+le_chain (inf s) (fin _ _ _) (fin _ _ _) h k = grind_qf
+le_chain (fin _ _ _) (inf t) (inf u) h k = grind_qf
+le_chain (fin _ _ _) (inf t) (fin _ _ _) h k = grind_qf
+le_chain (fin _ _ _) (fin _ _ _) (inf u) h k = grind_qf
+
+le_self : (x : Float) → is_nan x ≡ false → le x x ≡ true
+le_self (fin s m e) _ = true_of_T _ ((le_iff (fin s m e) (fin s m e) tt tt).1 (reals.Solver.Order.≤_refl reals.Rational.RatLaws.ℚ_algebra _))
+le_self (inf false) _ = refl
+le_self (inf true) _ = refl
+le_self (nan _ _ _) h = absurd (false≢true (sym h))
+
+-- m is the largest of the first i elements, or -∞.
+abbrev pub Leads : (xs : List Float) (i : ℕ) (m : Float) → Type 0
+Leads xs i m =
+    ((j : ℕ) (x : Float) → j < i → get_elem? xs j ≡ some x → is_nan x ≡ false)
+    → ((j : ℕ) (x : Float) → j < i → get_elem? xs j ≡ some x → le x m ≡ true)
+      × ((m ≡ inf true) ⊎ ((j : ℕ) × (j < i) × (get_elem? xs j ≡ some m)))
+
+pub leads_first : (xs : List Float) → Leads xs 0 (inf true)
+leads_first xs _ = (λ j x never _. absurd (omega only never), inl refl)
+
+pub leads_next : (xs : List Float) (i : ℕ) (m v new : Float)
+    → get_elem? xs i ≡ some v
+    → ((lt v m ≡ false) × (new ≡ v)) ⊎ ((lt v m ≡ true) × (new ≡ m))
+    → Leads xs i m
+    → Leads xs (i + 1) new
+leads_next xs i m v new at way before numbers =
+    let (above, member) = before λ j x h. numbers j x (omega only h) in
+    let v_number = numbers i v omega at in
+    let m_number : is_nan m ≡ false = elim member [
+        | inl bottom ↦ ap is_nan bottom
+        | inr (j, h, there) ↦ numbers j m (omega only h) there
+      ] in
+    elim way [
+      | inl (test, is) ↦
+          let up : le m v ≡ true =
+            true_of_T _ (le_of_not-lt v m (T_of_true _ (ap not v_number)) (T_of_true _ (ap not m_number)) (T_of_true _ (ap not test))) in
+          (λ j x h there. subst (λ n. le x n ≡ true) (sym is) (elim (last j i h) [
+              | inl less ↦ le_chain x m v (above j x less there) up
+              | inr here ↦
+                  subst (λ x. le x v ≡ true) (same_element xs i v x at (ap (get_elem? xs) (sym here) ∙ there)) (le_self v v_number)
+            ]),
+            inr (i, omega, at ∙ ap some (sym is)))
+      | inr (test, is) ↦
+          (λ j x h there. subst (λ n. le x n ≡ true) (sym is) (elim (last j i h) [
+              | inl less ↦ above j x less there
+              | inr here ↦
+                  subst (λ x. le x m ≡ true) (same_element xs i v x at (ap (get_elem? xs) (sym here) ∙ there)) (weaker v m test)
+            ]),
+            elim member [
+              | inl bottom ↦ inl (is ∙ bottom)
+              | inr (j, h, there) ↦ inr (j, omega only h, there ∙ ap some (sym is))
+            ])
+    ]
+  where
+    last : (j i : ℕ) → j < i + 1 → (j < i) ⊎ (j ≡ i)
+    last j i h = omega only h
+
+    weaker : (x y : Float) → lt x y ≡ true → le x y ≡ true
+    weaker x y h = rw h refl
+
+pub leads_all : (xs : List Float) (i : ℕ) (m : Float) → length xs ≤ i → Leads xs i m → IsLargest xs m
+leads_all xs i m enough it numbers =
+    let (above, member) = it λ j x _ at. numbers j x at in
+    (λ j x at. above j x (omega only (enough, at_bound xs j at)) at,
+      elim member [ inl is ↦ inl is | inr (j, _, at) ↦ inr (j, at) ])

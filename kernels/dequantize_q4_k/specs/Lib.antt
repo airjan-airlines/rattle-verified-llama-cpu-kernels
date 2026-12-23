@@ -1,0 +1,72 @@
+-- What a row of q4_K blocks stands for, read straight from its bytes as a GGUF file holds them (`block_q4_K`).
+-- A block has 144 bytes for 256 numbers: `d` (2), `dmin` (2), 12 with the packed scales and mins, 128 with the quants.
+pub mod Half
+pub use Rattle.dequantize_q4_k.specs.Half as half
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌, ◌-◌ as ◌-ℕ◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.dequantize_q4_k.specs.Half use exponent, value
+from RattleFloats.Value use HasVal, IsFinite, fl, val
+from RattleIeee.Float use Float, binary32
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from reals.Rational.Rat use abs, nat, ℚ, ◌*◌, ◌-◌, ◌//◌, ◌≤◌
+from std.Bool use cond
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The parts of the block that starts at byte `at` of the row x.
+mod _ (x : List ℕ) (at : ℕ) where
+  abbrev pub byte : ℕ → ℕ
+  byte i = get_or x (at + i) 0
+
+  -- A half is stored with its low byte first.
+  abbrev pub d : ℕ
+  d = byte 0 + 256 *ℕ byte 1
+
+  abbrev pub dmin : ℕ
+  dmin = byte 2 + 256 *ℕ byte 3
+
+  abbrev pub packed : ℕ → ℕ
+  packed i = byte (4 + i)
+
+  -- 8 scales and 8 mins of 6 bits each. The first four of each are the low 6 bits of a byte, scales in bytes 0 to 3
+  -- and mins in 4 to 7. The last four have their low 4 bits in bytes 8 to 11, the scale's below the min's, and their
+  -- high 2 bits on top of bytes 0 to 3 and 4 to 7.
+  abbrev pub scale : ℕ → ℕ
+  scale j = cond (ltb j 4) (packed j % 64) (packed (j + 4) % 16 + packed (j -ℕ 4) / 64 *ℕ 16)
+
+  abbrev pub min_of : ℕ → ℕ
+  min_of j = cond (ltb j 4) (packed (j + 4) % 64) (packed (j + 4) / 16 + packed j / 64 *ℕ 16)
+
+  -- 32 bytes hold 64 quants of 4 bits: the low halves of all 32, and then the high halves.
+  abbrev pub quant : ℕ → ℕ
+  quant k =
+      cond (ltb (k % 64) 32) (byte (16 + k / 64 *ℕ 32 + k % 32) % 16)
+        (byte (16 + k / 64 *ℕ 32 + k % 32) / 16)
+
+  -- Number k of the block, for k < 256. Numbers 32 j to 32 j + 31 share a scale and a min.
+  abbrev pub number : ℕ → ℚ
+  number k =
+      value d * nat (scale (k / 32)) * nat (quant k) - value dmin * nat (min_of (k / 32))
+
+-- Number i of the row
+abbrev pub exact : List ℕ → ℕ → ℚ
+exact x i = number x (i / 256 *ℕ 144) (i % 256)
+
+-- No `d` or `dmin` is an infinity or a NaN.
+abbrev pub AllFinite : List ℕ → Type 0
+AllFinite x =
+    (b : ℕ) → b < length x / 144 →
+    exponent (d x (b *ℕ 144)) < 31 × exponent (dmin x (b *ℕ 144)) < 31
+
+-- r is the float nearest to q, ties to even. It is finite.
+abbrev pub Rounds : ℚ → Float → Type 0
+Rounds q r = HasVal r (fl binary32 q)
+
+-- r is within 2^-24 of q, relative to q.
+abbrev pub IsNear : ℚ → Float → Type 0
+IsNear q r = IsFinite r × abs (val r - q) ≤ 1 // (2 ^ 24) * abs q
+
+abbrev pub Each : (ℚ → Float → Type 0) → List ℕ → List Float → Type 0
+Each P x y = (i : ℕ) (r : Float) → get_elem? y i ≡ some r → P (exact x i) r

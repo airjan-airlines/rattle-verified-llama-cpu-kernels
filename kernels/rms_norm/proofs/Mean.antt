@@ -1,0 +1,170 @@
+-- From the sum in f64 to mean + eps, and the smallest that the exact radicand can be.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+use Prim.Native.Nat as N
+from Rattle.rms_norm.crate.proofs.Sums use
+    Off, all_relative, chain, fl_off, mean_off, plus_exact, square_in, squares_nonneg, w
+from Rattle.rms_norm.crate.proofs.Start use SoFar
+from Rattle.rms_norm.specs use squares
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, fits, of_int
+from RattleFloats.Proofs.Exact use val_units, zero_or_step
+from RattleFloats.Proofs.FloatOps use InRange, add_val, div_val
+from RattleFloats.Proofs.Fractions use //_mono, //_pos, //_same, nat-mul-//
+from RattleFloats.Proofs.Rounding use fl_nonneg
+from RattleFloats.Proofs.Whole use of_int_exact
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use HasVal, IsFinite, fl, step, val
+from RattleIntegers.Integer use pos
+from native.List use get_elem?, length
+use native.Nat as NatL
+from native.Rat use mul-inv_of_pos
+from reals.Rational.Rat use abs, inv, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌//◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, mul_nonneg, nat_mono, ℚ_algebra
+from reals.Solver.Linear use square_nonneg
+from reals.Solver.Order use abs-square, abs_of_nonneg, mul_cancel
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The smallest radicand
+
+-- A finite f32 is 0, or at least 2^-149 in size.
+pub least_val : (x : Float) → T (fits binary32 x) → IsFinite x → (val x ≡ 𝟘) ⊎ (1 // (2 ^ 149) ≤ abs (val x))
+least_val x held own = zero_or_step binary32 0 (val x) (val_units binary32 x held own)
+
+least_square : (q : ℚ) → 1 // (2 ^ 149) ≤ abs q → 1 // (2 ^ 298) ≤ q * q
+least_square q h = go (abs q) h (abs-square ℚ_algebra q)
+  where
+    go : (a : ℚ) → 1 // (2 ^ 149) ≤ a → a * a ≡ q * q → 1 // (2 ^ 298) ≤ q * q
+    go a h e = lin (h ✕ h & h & e) (reify atom) unfold follows in tt
+
+abbrev pub AllHeld : List Float → Type 0
+AllHeld xs = (i : ℕ) (x : Float) → get_elem? xs i ≡ some x → T (fits binary32 x) × IsFinite x
+
+-- A sum of squares is 0, or at least 2^-298.
+pub least_squares : (xs : List Float) → AllHeld xs → (squares xs ≡ 𝟘) ⊎ (1 // (2 ^ 298) ≤ squares xs)
+least_squares [] _ = inl refl
+least_squares (x ∷ xs) held =
+    let (fine, own) = held 0 x refl in
+    let rest = least_squares xs (λ i. held (suc i)) in
+    elim (least_val x fine own) [
+      | inr enough ↦ inr (lin (least_square (val x) enough & squares_nonneg xs) (reify atom) unfold follows in tt)
+      | inl none ↦
+          let nothing : val x * val x ≡ 𝟘 = lin (multiple (val x) none) (reify atom) unfold follows in tt in
+          elim rest [
+            | inl z ↦ inl (lin (nothing & z) (reify atom) unfold follows in tt)
+            | inr enough ↦ inr (lin (nothing & enough) (reify atom) unfold follows in tt)
+          ]
+    ]
+
+abbrev pub mean_of : (S : ℚ) (n : ℕ) → ℚ
+mean_of S n = S * (1 // n)
+
+pub mean_times : (S : ℚ) (n : ℕ) → 0 <ℕ n → mean_of S n * nat n ≡ S
+mean_times S n enough =
+    let one : nat n * (1 // n) ≡ 𝟙 = part n enough in
+    lin (multiple S one) (reify atom) unfold follows in tt
+  where
+    part : (n : ℕ) → 0 <ℕ n → nat n * (1 // n) ≡ 𝟙
+    part n enough =
+        let units : N.◌*◌ (N.◌*◌ n 1) 1 ≡ N.◌*◌ 1 n = omega in
+        nat-mul-// n 1 n ∙ //_same _ _ _ _ enough omega units
+
+-- A radicand above 0 is at least 2^-320.
+pub least_radicand : (xs : List Float) (e : Float)
+    → 0 <ℕ length xs
+    → length xs ≤ℕ 2 ^ 20
+    → AllHeld xs
+    → T (fits binary32 e)
+    → IsFinite e
+    → 𝟘 ≤ val e
+    → 𝟘 < mean_of (squares xs) (length xs) + val e
+    → 1 // (2 ^ 320) ≤ mean_of (squares xs) (length xs) + val e
+least_radicand xs e enough few held fine own nonneg above =
+    let M = mean_of (squares xs) (length xs) in
+    let n = nat (length xs) in
+    let is = mean_times (squares xs) (length xs) enough in
+    let n₀ : 𝟘 < n = //_pos _ 1 enough omega in
+    let n₁ : n ≤ nat (2 ^ 20) = nat_mono _ _ few in
+    let M₀ : 𝟘 ≤ M = mul_nonneg _ _ (squares_nonneg xs) (//_nonneg 1 _) in
+    elim (least_squares xs held) [
+      | inr big ↦ lin (big & is & n₁ ✕ M₀ & nonneg) (reify atom) unfold follows in tt
+      | inl none ↦ elim (least_val e fine own) [
+          | inr big ↦ from_eps M (val e) M₀ nonneg big
+          | inl nil ↦
+              let nothing : M ≡ 𝟘 = lin (multiple (1 // length xs) none) (reify atom) unfold follows in tt in
+              absurd (above (lin (nothing & nil) (reify atom) unfold follows in tt))
+        ]
+    ]
+  where
+    from_eps : (M e : ℚ) → 𝟘 ≤ M → 𝟘 ≤ e → 1 // (2 ^ 149) ≤ abs e → 1 // (2 ^ 320) ≤ M + e
+    from_eps M e M₀ E h =
+        lin (M₀ & h & abs_of_nonneg ℚ_algebra e E) (reify atom) unfold follows in tt
+
+-- ---- mean + eps in f64
+
+-- What the sum, the division and the addition make of the relative error, where α is that of a square
+abbrev pub under_error : (α : ℚ) (n : ℕ) → ℚ
+under_error α n = nat n * w + α + nat 2 * (1 // (2 ^ 53)) + 1 // (2 ^ 83)
+
+pub under_near : (α : ℚ) (n : ℕ) (S : ℚ) (s c e : Float)
+    → (𝟘 ≤ α) × (α ≤ 1 // (2 ^ 40))
+    → 0 <ℕ n
+    → n ≤ℕ 2 ^ 20
+    → 𝟘 ≤ S
+    → SoFar α (1 // (2 ^ 1000)) n S s
+    → HasVal c (nat n)
+    → IsFinite e × (𝟘 ≤ val e) × (val e ≤ nat (2 ^ 128))
+    → 1 // (2 ^ 320) ≤ mean_of S n + val e
+    → IsFinite (F.add binary64 (F.div binary64 s c) e)
+      × Off (under_error α n * (mean_of S n + val e)) (val (F.add binary64 (F.div binary64 s c) e)) (mean_of S n + val e)
+      × (mean_of S n + val e ≤ nat (2 ^ 257))
+under_near α n S s c e (A, A') enough few S₀ (own, above, most, near) (c_own, c_is) (e_own, e₀, e₁) least =
+    let M = mean_of S n in
+    let MN = mean_times S n enough in
+    let N₊ : 𝟘 < nat n = //_pos _ 1 enough omega in
+    let N₁ : 𝟙 ≤ nat n = nat_mono 1 _ enough in
+    let N₂ : nat n ≤ nat (2 ^ 20) = nat_mono _ _ few in
+    let M₀ : 𝟘 ≤ M = mul_nonneg _ _ S₀ (//_nonneg 1 _) in
+    let M₁ : M ≤ nat (2 ^ 256) = mul_cancel ℚ_algebra _ _ (nat n) N₊ (lin (MN & most) (reify atom) unfold follows in tt) in
+    let c₊ : 𝟘 < val c = subst (λ t. 𝟘 < t) (sym c_is) N₊ in
+    let other : ¬ (val c ≡ 𝟘) = λ z. lin (c₊ & z) (reify atom) unfold follows in tt in
+    let m₀ : ℚ = val s / val c in
+    let mN : m₀ * nat n ≡ val s = ap (λ t. m₀ * t) (sym c_is) ∙ times (val s) (val c) (inv (val c)) (mul-inv_of_pos _ c₊) in
+    let m_near = mean_off α (1 // (2 ^ 1000)) (nat n) (val s) S m₀ M N₊ mN MN near in
+    let a : ℚ = nat n * w + α in
+    let a₀ : 𝟘 ≤ a = lin (A & N₁) (reify atom) unfold follows in tt in
+    let a₁ : a ≤ 1 // (2 ^ 32) = lin (A' & N₂) (reify atom) unfold follows in tt in
+    let m₁ : 𝟘 ≤ m₀ = mul_cancel ℚ_algebra _ _ (nat n) N₊ (lin (mN & above) (reify atom) unfold follows in tt) in
+    let m₂ : m₀ ≤ nat (2 ^ 258) = small a M m₀ a₁ M₀ M₁ m_near.0 in
+    let (m_own, m_is) = div_val binary64 s c own c_own other
+      (lin m₁ (reify atom) unfold follows in tt, lin m₂ (reify atom) unfold follows in tt) in
+    let u₀ : 𝟘 ≤ 1 // (2 ^ 53) = //_nonneg 1 _ in
+    let cross : a * (1 // (2 ^ 53)) ≤ 1 // (2 ^ 85) = lin (a₁) (reify atom) unfold follows in tt in
+    let m = F.div binary64 s c in
+    let mf : Off (1 // (2 ^ 53) * m₀ + 1 // (2 ^ 1075)) (val m) m₀ =
+      subst (λ t. Off (1 // (2 ^ 53) * m₀ + 1 // (2 ^ 1075)) t m₀) (sym m_is) (fl_off binary64 _ m₁) in
+    let first = chain a (1 // (2 ^ 53)) (1 // (2 ^ 85)) _ _ M m₀ (val m) u₀ cross M₀ m_near mf in
+    let vm₀ : 𝟘 ≤ val m = subst (λ t. 𝟘 ≤ t) (sym m_is) (fl_nonneg binary64 _ m₁) in
+    let vm₁ : val m ≤ nat (2 ^ 260) = lin (mf.0 & m₂) (reify atom) unfold follows in tt in
+    let shifted = plus_exact _ _ (val m) M (val e) (lin a₀ (reify atom) unfold follows in tt) e₀ first in
+    let t₀ : 𝟘 ≤ val m + val e = lin (vm₀ & e₀) (reify atom) unfold follows in tt in
+    let (t_own, t_is) = add_val binary64 m e m_own e_own
+      (lin t₀ (reify atom) unfold follows in tt, lin (vm₁ & e₁) (reify atom) unfold follows in tt) in
+    let tf = subst (λ t. Off (1 // (2 ^ 53) * (val m + val e) + 1 // (2 ^ 1075)) t (val m + val e)) (sym t_is) (fl_off binary64 _ t₀) in
+    let R₀ : 𝟘 ≤ M + val e = lin (M₀ & e₀) (reify atom) unfold follows in tt in
+    let cross₂ : (a + 1 // (2 ^ 53) + 1 // (2 ^ 85)) * (1 // (2 ^ 53)) ≤ 1 // (2 ^ 84) =
+      lin a₁ (reify atom) unfold follows in tt in
+    let both = chain _ (1 // (2 ^ 53)) (1 // (2 ^ 84)) _ _ (M + val e) (val m + val e) _ u₀ cross₂ R₀ shifted tf in
+    (t_own,
+      all_relative _ _ (1 // (2 ^ 600)) (under_error α n) (M + val e) _ R₀
+        (lin least (reify atom) unfold follows in tt) (lin u₀ (reify atom) unfold follows in tt) both,
+      lin (M₁ & e₁) (reify atom) unfold follows in tt)
+  where
+    times : (s c i : ℚ) → c * i ≡ 𝟙 → s * i * c ≡ s
+    times s c i e = lin (multiple s e) (reify atom) unfold follows in tt
+
+    small : (a M m : ℚ) → a ≤ 1 // (2 ^ 32) → 𝟘 ≤ M → M ≤ nat (2 ^ 256) → m ≤ M + (a * M + nat 2 * (1 // (2 ^ 1000))) → m ≤ nat (2 ^ 258)
+    small a M m h M₀ M₁ k = lin (h ✕ M₀ & M₀ & M₁ & k) (reify atom) unfold follows in tt

@@ -1,0 +1,4 @@
+load("//bazel:rules.bzl", "rattle_binary")
+
+# Not run here: this project has no Bazel, and prove.sh gives the verdict.
+rattle_binary(name = "quantize_q8_k")

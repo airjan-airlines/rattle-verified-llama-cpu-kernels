@@ -1,0 +1,147 @@
+-- The steps of the code, put together for `Lib`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌, ◌+◌, ◌<◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.rms_norm.crate.proofs.Floats use add_next, nothing_yet, square_near, square_small, val_small
+from Rattle.rms_norm.crate.proofs.Mean use AllHeld
+from Rattle.rms_norm.crate.proofs.InverseF32 use IsSoFarF32
+from Rattle.rms_norm.crate.proofs.MeanF32 use square_f32
+from Rattle.rms_norm.crate.proofs.Start use IsSoFar, SoFar
+from Rattle.rms_norm.crate.proofs.Sums use squares_next, squares_nonneg
+from Rattle.rms_norm.specs use Row, RowF32, Weights, squares
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, canonicalize, fin, fits
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite
+from RattleFloats.Proofs.Whole use of_int_exact
+from RattleFloats.Proofs.Narrowing use widened
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use HasVal, IsFinite, val
+from native.List use get_elem?, take
+from reals.Rational.Rat use abs, computes, nat, 𝟘, 𝟙, ◌*◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra
+from reals.Solver.Linear use square_nonneg
+from std.List use List, [], ◌∷◌
+from RattleIntegers.Integer use negsuc, pos
+from std.Bool use false, true
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- An f32 cast to f64 is itself, and a finite number has no NaN's bits to forget.
+pub wide_is : (x wide : Float) → T (fits binary32 x) → IsFinite x → canonicalize wide ≡ F.rounded binary64 x → canonicalize wide ≡ x
+wide_is x wide held own is =
+    is ∙ widened x held ∙ canonicalize_finite x own
+
+pub sum_next : (xs : List Float) (i : ℕ) (x s wide square sum : Float)
+    → get_elem? xs i ≡ some x
+    → T (fits binary32 x)
+    → IsFinite x
+    → i < 2 ^ 20
+    → IsSoFar xs i s
+    → canonicalize wide ≡ x
+    → square ≡ F.mul binary64 (canonicalize wide) (canonicalize wide)
+    → sum ≡ F.add binary64 s square
+    → IsSoFar xs (i + 1) sum
+sum_next xs i x s wide square sum at held own few before wide_is square_is sum_is =
+    let p₀ = square_nonneg ℚ_algebra (val x) in
+    let p₁ = square_small (val x) (nat (2 ^ 128)) (nat (2 ^ 256)) (val_small x held own) (ring (reify atom) unfold alike in tt) in
+    let zero = //_nonneg 0 1 in
+    let one = add_next (1 // (2 ^ 53)) (1 // (2 ^ 1000)) i (squares (take i xs)) (val x * val x) s (F.mul binary64 x x)
+        (//_nonneg 1 _, lin zero (reify atom) unfold follows in tt, lin zero (reify atom) unfold follows in tt,
+          lin zero (reify atom) unfold follows in tt)
+        few (squares_nonneg _) (p₀, p₁) before (square_near x held own) in
+    subst (IsSoFar xs (i + 1)) (sym (sum_is ∙ ap (F.add binary64 s) (square_is ∙ ap (λ w. F.mul binary64 w w) wide_is)))
+      (subst (λ S. SoFar (1 // (2 ^ 53)) (1 // (2 ^ 1000)) (i + 1) S (F.add binary64 s (F.mul binary64 x x)))
+        (sym (squares_next xs i x at)) one)
+
+pub sum_next_f32 : (xs : List Float) (i : ℕ) (x s o square wide sum : Float)
+    → get_elem? xs i ≡ some x
+    → IsFinite x
+    → abs (val x) ≤ nat (2 ^ 63)
+    → i < 2 ^ 20
+    → IsSoFarF32 xs i s
+    → o ≡ canonicalize x
+    → square ≡ F.mul binary32 o o
+    → wide ≡ F.rounded binary64 square
+    → sum ≡ F.add binary64 s wide
+    → IsSoFarF32 xs (i + 1) sum
+sum_next_f32 xs i x s o square wide sum at own small few before o_is square_is wide_is sum_is =
+    let p₀ = square_nonneg ℚ_algebra (val x) in
+    let p₁ = square_small (val x) (nat (2 ^ 63)) (nat (2 ^ 126)) small (ring (reify atom) unfold alike in tt) in
+    let zero = //_nonneg 0 1 in
+    let t = F.rounded binary64 (F.mul binary32 x x) in
+    let one = add_next (1 // (2 ^ 24)) (1 // (2 ^ 150)) i (squares (take i xs)) (val x * val x) s t
+        (//_nonneg 1 _, lin zero (reify atom) unfold follows in tt, lin zero (reify atom) unfold follows in tt,
+          lin zero (reify atom) unfold follows in tt)
+        few (squares_nonneg _) (p₀, lin p₁ (reify atom) unfold follows in tt) before (square_f32 x own small) in
+    let same : square ≡ F.mul binary32 x x = square_is ∙ ap (λ o. F.mul binary32 o o) (o_is ∙ canonicalize_finite x own) in
+    subst (IsSoFarF32 xs (i + 1)) (sym (sum_is ∙ ap (F.add binary64 s) (wide_is ∙ ap (F.rounded binary64) same)))
+      (subst (λ S. SoFar (1 // (2 ^ 24)) (1 // (2 ^ 150)) (i + 1) S (F.add binary64 s t)) (sym (squares_next xs i x at)) one)
+
+pub sum_begins_f32 : (xs : List Float) (s : Float) → HasVal s 𝟘 → IsSoFarF32 xs 0 s
+sum_begins_f32 xs s h = nothing_yet (1 // (2 ^ 24)) (1 // (2 ^ 150)) s h
+
+pub sum_begins : (xs : List Float) (s : Float) → HasVal s 𝟘 → IsSoFar xs 0 s
+sum_begins xs s h = nothing_yet (1 // (2 ^ 53)) (1 // (2 ^ 1000)) s h
+
+-- The last bits: a finite float has none to forget.
+pub same_finite : (y r : Float) → canonicalize y ≡ r → IsFinite r → y ≡ r
+same_finite (F.fin _ _ _) _ is _ = is
+same_finite (F.inf _) _ is _ = is
+same_finite (F.nan _ _ _) _ is own = absurd (subst IsFinite (sym is) own)
+
+-- ---- Rows
+
+-- What holds of each number of a list that is written out
+abbrev pub Each : (Float → Type 0) → List Float → Type 0
+Each P xs = (i : ℕ) (x : Float) → get_elem? xs i ≡ some x → P x
+
+pub each_nil : (P : Float → Type 0) → Each P []
+each_nil P _ _ never = absurd (cc only never)
+
+pub each_cons : (P : Float → Type 0) (x : Float) (xs : List Float) → P x → Each P xs → Each P (x ∷ xs)
+each_cons P x xs own rest zero y at = let same : x ≡ y = cc only at in subst P same own
+each_cons P x xs own rest (suc i) y at = rest i y at
+
+pub each_three : (P : Float → Type 0) (a b c : Float) → P a → P b → P c → Each P [ a, b, c ]
+each_three P a b c p q r = each_cons P a [ b, c ] p (each_cons P b [ c ] q (each_cons P c [] r (each_nil P)))
+
+-- The row [1, -2.5, 0] of `main`, with its eps, the f32 nearest to 1e-5
+abbrev pub row : List Float
+row = [ fin false 1 (pos 0), fin true 5 (negsuc 0), fin false 0 (pos 0) ]
+
+abbrev pub tiny : Float
+tiny = fin false 2748779 (negsuc 37)
+
+pub three : Row row tiny
+three =
+    (omega, omega, each_three IsFinite _ _ _ tt tt tt, tt, unfold val computes in tt, λ h. unfold val computes in h)
+
+pub three_f32 : RowF32 row tiny
+three_f32 =
+    (omega, omega, each_three IsFinite _ _ _ tt tt tt,
+      each_three (λ x. abs (val x) ≤ nat (2 ^ 63)) _ _ _ (unfold val computes in tt) (unfold val computes in tt)
+        (unfold val computes in tt),
+      tt, unfold val computes in tt, unfold val computes in tt, unfold val computes in tt)
+
+pub three_weights : Weights row
+three_weights =
+    each_three (λ x. IsFinite x × (abs (val x) ≤ nat (2 ^ 100))) _ _ _ (tt, unfold val computes in tt)
+      (tt, unfold val computes in tt) (tt, unfold val computes in tt)
+
+pub count_is : (n : ℕ) (c : Float) → n ≤ℕ 2 ^ 20 → c ≡ canonicalize (F.of_int binary64 (pos n)) → HasVal c (nat n)
+count_is n c few is =
+    let ((own, _), value) = of_int_exact (pos n) (omega only few) in
+    subst (λ z. HasVal z (nat n)) (sym (is ∙ canonicalize_finite _ own)) (own, value)
+
+pub zero_is : (s z : Float) → s ≡ canonicalize z → HasVal z 𝟘 → HasVal s 𝟘
+zero_is s z is h = subst (λ t. HasVal t 𝟘) (sym (is ∙ canonicalize_finite z h.0)) h
+
+abbrev pub zero_float : Float
+zero_float = fin false 0 (pos 0)
+
+pub zero_val : HasVal zero_float 𝟘
+unfolding val computes
+zero_val = (tt, refl)
+
+pub one_val : HasVal (fin false 1 (pos 0)) 𝟙
+unfolding val computes
+one_val = (tt, refl)

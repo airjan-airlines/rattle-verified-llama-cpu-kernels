@@ -1,0 +1,81 @@
+-- The scale with upstream's f32 steps: all of `inverse_rms_f32`.
+from Prim.Native.Nat use ℕ, ◌^◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.rms_norm.crate.proofs.Inverse use abs_off, inverse_nonneg, off_abs
+from Rattle.rms_norm.crate.proofs.MeanF32 use square_f32, squares_small, under_error_f32, under_near_f32
+from Rattle.rms_norm.crate.proofs.Mean use mean_of
+from Rattle.rms_norm.crate.proofs.Roots use Off, Off-widen
+from Rattle.rms_norm.crate.proofs.Scale use Room, scale_near
+from Rattle.rms_norm.crate.proofs.Start use SoFar
+from Rattle.rms_norm.crate.proofs.Sums use squares_nonneg
+use Rattle.rms_norm.crate.proofs.Sums as Sums
+use Rattle.rms_norm.crate.proofs.Start as Start
+from Rattle.rms_norm.specs use IsInverseF32, RowF32, inverse_error_f32, radicand, squares
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64
+from RattleFloats.Ordered use root_slack
+from RattleFloats.Proofs.FloatOps use InRange
+from RattleFloats.Proofs.Real use abs_le, rat-add, rat-mul, rat_mono, rat_nonneg, rat_pos, ℝ_algebra
+from RattleFloats.Rounds use real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, of_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, val
+from native.List use length, take, take-length
+from reals.Analysis.Sqrt use inv_sqrt, inv_sqrt-mul-sqrt, sqrt, sqrt-pos
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Field.FieldLaws use rat-pos
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use //_nonneg, nat_mono, ℚ_algebra
+use reals.Solver.Order as Ord
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+room32 : Room binary32 (1 // (2 ^ 23)) (1 // (2 ^ 46)) (1 // (2 ^ 51)) (nat (2 ^ 64)) (1 // (2 ^ 64)) (nat (2 ^ 53))
+room32 =
+    let z = //_nonneg 0 1 in
+    (//_nonneg 1 _, S.lin z (reify atom) unfold follows in tt, S.ring (reify atom) unfold S.alike in tt,
+      S.lin z (reify atom) unfold follows in tt, S.lin z (reify atom) unfold follows in tt, S.lin z (reify atom) unfold follows in tt, //_nonneg 1 _,
+      S.lin z (reify atom) unfold follows in tt, S.lin z (reify atom) unfold follows in tt, S.lin z (reify atom) unfold follows in tt, S.lin z (reify atom) unfold follows in tt, S.lin z (reify atom) unfold follows in tt, S.lin z (reify atom) unfold follows in tt, S.lin z (reify atom) unfold follows in tt,
+      λ t h k. (S.lin h (reify atom) unfold follows in tt, S.lin k (reify atom) unfold follows in tt),
+      λ t h k. (S.lin h (reify atom) unfold follows in tt, S.lin k (reify atom) unfold follows in tt))
+
+abbrev pub IsSoFarF32 : (xs : List Float) (k : ℕ) → Float → Type 0
+IsSoFarF32 xs k = SoFar (1 // (2 ^ 24)) (1 // (2 ^ 150)) k (squares (take k xs))
+
+pub inverse_is_f32 : (xs : List Float) (eps one s n : Float)
+    → RowF32 xs eps
+    → IsSoFarF32 xs (length xs) s
+    → HasVal one Q.𝟙
+    → HasVal n (nat (length xs))
+    → IsInverseF32 xs eps (F.div binary32 one (F.sqrt binary32 (F.add binary32 (F.rounded binary32 (F.div binary64 s n)) eps)))
+inverse_is_f32 xs eps one s n (enough, few, _, small, eps_own, eps₀, eps₁, least) sum one_is n_is =
+    let N = length xs in
+    let Σx = squares xs in
+    let R = radicand xs eps in
+    let whole = subst (λ l. SoFar (1 // (2 ^ 24)) (1 // (2 ^ 150)) N (squares l) s) (take-length xs) sum in
+    let above : Q.◌<◌ Q.𝟘 R = S.lin least (reify atom) unfold follows in tt in
+    let (own, near, most) =
+      under_near_f32 N Σx s n eps enough few (squares_nonneg xs) (squares_small xs small) whole n_is (eps_own, eps₀, eps₁) least in
+    let r = F.add binary32 (F.rounded binary32 (F.div binary64 s n)) eps in
+    let N₀ : Q.◌≤◌ Q.𝟘 (nat N) = //_nonneg _ _ in
+    let N₁ : Q.◌≤◌ (nat N) (nat (2 ^ 20)) = nat_mono _ _ few in
+    let d : ℚ = Q.◌*◌ (1 // 2) (under_error_f32 N) in
+    let near' : Sums.Off (Q.◌*◌ (Q.◌+◌ d d) R) (val r) R =
+      subst (λ t. Sums.Off (Q.◌*◌ t R) (val r) R) (halves (under_error_f32 N)) near in
+    let (finite, off) =
+      scale_near binary32 _ _ _ _ _ _ room32 one one_is r R d own (S.lin least (reify atom) unfold follows in tt)
+        (S.lin most (reify atom) unfold follows in tt) (S.lin N₀ (reify atom) unfold follows in tt)
+        (S.lin N₁ (reify atom) unfold follows in tt) near' in
+    let total : Q.◌≤◌ (Q.◌+◌ (Q.◌+◌ (Q.◌+◌ d (1 // (2 ^ 24))) (1 // (2 ^ 24))) (Q.◌*◌ (30 // 1) (1 // (2 ^ 46)))) (inverse_error_f32 N) =
+      S.lin (N₁ S.& N₀) (reify atom) unfold follows in tt in
+    let total' = subst (λ t. t ≤ rat (inverse_error_f32 N))
+      (rat-add _ _ ∙ (λ j. (rat-add _ _ ∙ ap (λ t. t + rat (1 // (2 ^ 24))) (rat-add d (1 // (2 ^ 24)))) j + rat-mul (30 // 1) (1 // (2 ^ 46)) j)) (rat_mono _ _ total) in
+    (finite, off_abs _ _ _ (Off-widen _ _ _ _ (scaled _ _ _ total' (inverse_nonneg R above)) off))
+  where
+    halves : (u : ℚ) → u ≡ Q.◌+◌ (Q.◌*◌ (1 // 2) u) (Q.◌*◌ (1 // 2) u)
+    halves u = S.ring (reify atom) unfold S.alike in tt
+
+    scaled : (a b i : ℝ) → a ≤ b → 𝟘 ≤ i → a * i ≤ b * i
+    scaled a b i h I = lin (h ✕ I) (reify atom) unfold follows in tt

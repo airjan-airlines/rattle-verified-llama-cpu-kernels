@@ -1,0 +1,122 @@
+-- Copied by copy-parts.sh from kernels/vec_dot_q6_k/specs/Lib.antt. Don't edit it here.
+-- What a q6_K block and a q8_K block hold, by ggml's format and not by the kernel's steps. The places of the bits are
+-- those of `kernels/dequantize_q6_k/specs`, and `proofs/Format.antt` proves that both give each number the same value.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul_row.types use BlockQ6K, BlockQ8K
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary32
+from RattleIntegers.Integer use difference, magnitude, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌//◌, ◌≤◌ as ◌≤ℚ◌
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- f 0 + ... + f (n - 1)
+abbrev pub sum : (ℕ → ℤ) → ℕ → ℤ
+sum f zero = pos 0
+sum f (suc n) = sum f n +ℤ f n
+
+-- 128 quants have 64 bytes for the low 4 bits: quants 0 to 63 the low halves, and 64 to 127 the high halves.
+abbrev pub low : List ℕ → ℕ → ℕ
+low ql k =
+    let byte = get_or ql (k / 128 * 64 + k % 64) 0 in cond (ltb (k % 128) 64) (byte % 16) (byte / 16)
+
+-- They have 32 bytes for the high 2 bits, each for four quants that are 32 apart, from its lowest bits up.
+abbrev pub high : List ℕ → ℕ → ℕ
+high qh k = get_or qh (k / 128 * 32 + k % 32) 0 / 4 ^ (k % 128 / 32) % 4
+
+-- 6 bits, from 0 to 63, that stand for -32 to 31
+abbrev pub quant : List ℕ → List ℕ → ℕ → ℕ
+quant ql qh k = low ql k + high qh k * 16
+
+-- 16 numbers share a scale, which is signed.
+abbrev pub scale : List ℤ → ℕ → ℤ
+scale scales k = get_or scales (k / 16) (pos 0)
+
+-- The sum over i of scale(i / 16) * (quant(i) - 32) * q8(i)
+abbrev pub quants_sum : List ℤ → List ℕ → List ℕ → List ℤ → ℤ
+quants_sum scales ql qh q8 =
+    sum (λ i. scale scales i *ℤ (difference (quant ql qh i) 32 *ℤ get_or q8 i (pos 0))) 256
+
+-- ---- The real number that a row's dot product stands for
+
+abbrev pub rational : ℤ → ℚ
+rational (pos n) = nat n
+rational (negsuc n) = neg (nat (suc n))
+
+abbrev pub total : (ℕ → ℚ) → ℕ → ℚ
+total f zero = 𝟘
+total f (suc n) = total f n +ℚ f n
+
+-- Element i of a block, as `dequantize_row_q6_K` has it, but exact: d * scale * (quant - 32)
+abbrev pub weight : BlockQ6K → ℕ → ℚ
+weight x i = val x.d *ℚ rational (scale x.scales i) *ℚ (nat (quant x.ql x.qh i) -ℚ nat 32)
+
+abbrev pub activation : BlockQ8K → ℕ → ℚ
+activation y i = val y.d *ℚ rational (get_or y.qs i (pos 0))
+
+abbrev pub block_dot : BlockQ6K → BlockQ8K → ℚ
+block_dot x y = total (λ i. weight x i *ℚ activation y i) 256
+
+-- A sum over the pairs of blocks of two rows
+abbrev pub row : (BlockQ6K → BlockQ8K → ℚ) → List BlockQ6K → List BlockQ8K → ℚ
+row f (x ∷ xs) (y ∷ ys) = f x y +ℚ row f xs ys
+row _ _ _ = 𝟘
+
+abbrev pub dot : List BlockQ6K → List BlockQ8K → ℚ
+dot = row block_dot
+
+-- ---- What the kernel needs of its input
+
+-- Every finite half is a multiple of 2^-24 below 2^16, so a decoded `d` meets `IsAtMost 16`.
+abbrev pub IsAtMost : ℕ → Float → Type 0
+IsAtMost e x = IsFinite x × abs (val x) ≤ℚ nat (2 ^ e)
+
+abbrev pub IsWeights : BlockQ6K → Type 0
+IsWeights x = IsAtMost 16 x.d
+
+abbrev pub IsActivations : BlockQ8K → Type 0
+IsActivations y = IsAtMost 64 y.d
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each P xs = (i : ℕ) (x : _) → get_elem? xs i ≡ some x → P x
+
+-- The most that the sum can be, whatever the bytes hold: 256 * 128 * 32 * 128 = 2^27. Some block reaches it.
+abbrev pub IsSmall : ℤ → Type 0
+IsSmall s = magnitude s ≤ 134217728
+
+-- ---- The error bound
+
+-- The size that rounding errors are relative to: for each block, |d * dy * quants_sum|
+abbrev pub block_size : BlockQ6K → BlockQ8K → ℚ
+block_size x y = abs (val x.d *ℚ val y.d *ℚ rational (quants_sum x.scales x.ql x.qh y.qs))
+
+abbrev pub size : List BlockQ6K → List BlockQ8K → ℚ
+size = row block_size
+
+-- Higham's k u / (1 - k u), for u = 2^-24
+abbrev pub gamma : ℕ → ℚ
+gamma k = k // (2 ^ 24 - k)
+
+-- What underflow can add over n blocks
+abbrev pub tiny : ℕ → ℚ
+tiny n = n // (2 ^ 121)
+
+abbrev pub IsNear : (error exact : ℚ) → Float → Type 0
+IsNear error exact r = IsFinite r × abs (val r -ℚ exact) ≤ℚ error
+
+abbrev pub IsDot : List BlockQ6K → List BlockQ8K → Float → Type 0
+IsDot xs ys = IsNear (gamma (length xs + 3) *ℚ size xs ys +ℚ tiny (length xs)) (dot xs ys)
+
+-- The binary32 that is nearest to a whole number, with ties to even
+abbrev pub nearest : ℤ → Float
+nearest = of_int binary32
+
+-- One product d * dy * s of a whole number s, with its three roundings
+abbrev pub IsProduct : (d dy : Float) (s : ℤ) → Float → Type 0
+IsProduct d dy s =
+    let exact = val d *ℚ val dy *ℚ rational s in IsNear (gamma 3 *ℚ abs exact +ℚ 1 // (2 ^ 122)) exact

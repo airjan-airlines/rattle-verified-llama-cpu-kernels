@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.dequantize_q4_k.crate.given use dequantize_row_q4_k-given
+from Rattle.dequantize_q4_k.specs use Rounds, exact
+from RattleIeee.Float use Float
+from native.List use get_elem?, length
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The output has kept its length, and is right at each index below n.
+abbrev pub FilledTo : ℕ → List ℕ → (old now : List Float) → Type 0
+FilledTo n x old now =
+    (length now ≡ length old)
+    × ((i : ℕ) (r : Float) → i < n → get_elem? now i ≡ some r → Rounds (exact x i) r)
+
+abbrev pub dequantize_row_q4_k {𝓁} : dequantize_row_q4_k-given {𝓁, _}
+dequantize_row_q4_k = record {
+  loop-b = λ now. now.b ≤ now.nb × FilledTo (now.b * 256) now.x.now now.args.y.old now.y.old;
+  loop-b-measure = λ now. now.nb - now.b;
+  loop-j = λ now. now.j ≤ 8 × FilledTo (now.b * 256 + now.j * 32) now.x.now now.args.y.old now.y.old;
+  loop-j-measure = λ now. 8 - now.j;
+  loop-l = λ now.
+      now.l ≤ 32 × FilledTo (now.b * 256 + now.j * 32 + now.l) now.x.now now.args.y.old now.y.old;
+  loop-l-measure = λ now. 32 - now.l;
+}

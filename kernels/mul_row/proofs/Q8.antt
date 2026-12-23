@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Q8 ⦃this_target : ThisTarget⦄ where
+pub mod Sums
+pub mod Math
+pub mod Floats
+pub mod Loops
+pub mod Block
+pub mod Peak
+pub mod Whole
+pub mod Goals

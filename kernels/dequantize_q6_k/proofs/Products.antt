@@ -1,0 +1,142 @@
+-- Products of a half and a few small whole numbers are exact at 32 bits. Nothing here names this kernel.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+from Rattle.dequantize_q6_k.specs.Half use exponent, fraction, magnitude, negative, value
+from RattleFloats.Ieee use Float, binary32, mul, sub, unlike
+from RattleFloats.Proofs.Exact use Multiple, Multiple-neg, Multiple_finer, fl_error_units
+from RattleFloats.Proofs.FloatOps use InRange, mul_val, sub_val
+from RattleFloats.Proofs.Fractions use //_le_iff, //_mono, //_same, nat-mul-//
+from RattleFloats.Proofs.Held use Held, Held-neg, Held-of_Multiple, Multiple-nat, Multiple-sub, full
+from RattleFloats.Proofs.Signed use signed-mul-//
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use pow_pos
+from RattleFloats.Value use HasVal, IsFinite, fl, signed, step, val
+from RattleSep.Proofs.Ieee.Numbers use pow_mono
+from native.Bool use eqb
+from native.Nat use mul-le-mul, pow-add
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, nat-add, nat_mono, ℚ_algebra, ≤_trans
+from reals.Solver.Order use abs-neg, abs-≤, abs_of_nonneg, neg-≤-abs, ≤-abs
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers of the form ± m * 2^e / 2^25 with m at most n: a half, times a whole number
+
+pub record Short (n : ℕ) (q : ℚ) : Type 0 where
+  sign : Bool
+  digits : ℕ
+  power : ℕ
+  few : N.◌≤◌ digits n
+  low : N.◌≤◌ power 30
+  is : q ≡ signed sign (N.◌*◌ digits (2 ^ power) // (2 ^ 25))
+
+later : (x : ℕ) → eqb (suc x) 0 ≡ false
+later x = grind_qf
+
+pub half_short : (h : ℕ) → N.◌<◌ (exponent h) 31 → Short 2047 (value h)
+half_short h finite = go (exponent h) refl finite
+  where
+    go : (x : ℕ) → exponent h ≡ x → N.◌<◌ x 31 → Short 2047 (value h)
+    go zero is _ = record {
+      sign = negative h; digits = fraction h; power = 1; few = omega; low = omega;
+      is = ap (λ x. signed (negative h) (cond (eqb x 0) (N.◌*◌ (fraction h) 2) (N.◌*◌ (N.◌+◌ 1024 (fraction h)) (2 ^ x)) // (2 ^ 25))) is;
+    }
+    go (suc x) is under = record {
+      sign = negative h; digits = N.◌+◌ 1024 (fraction h); power = suc x; few = omega; low = omega only under;
+      is = ap (λ x. signed (negative h) (cond (eqb x 0) (N.◌*◌ (fraction h) 2) (N.◌*◌ (N.◌+◌ 1024 (fraction h)) (2 ^ x)) // (2 ^ 25))) is
+        ∙ ap (λ b. signed (negative h) (cond b (N.◌*◌ (fraction h) 2) (N.◌*◌ (N.◌+◌ 1024 (fraction h)) (2 ^ suc x)) // (2 ^ 25))) (later x);
+    }
+
+-- One more factor, of either sign
+pub short_times : {n : ℕ} {q : ℚ} (t : Bool) (m k : ℕ) → N.◌≤◌ m k → Short n q → Short (N.◌*◌ n k) (q * signed t (nat m))
+short_times t m k small s = record {
+  sign = unlike s.sign t; digits = N.◌*◌ s.digits m; power = s.power;
+  few = mul-le-mul s.few small; low = s.low;
+  is = ap (λ x. x * signed t (nat m)) s.is
+    ∙ signed-mul-// (pow_pos 25) omega s.sign (N.◌*◌ s.digits (2 ^ s.power)) t m
+    ∙ ap (signed (unlike s.sign t)) (//_same _ _ _ _ omega (pow_pos 25) grind);
+}
+
+pub short_grow : {n k : ℕ} {q : ℚ} → N.◌≤◌ n k → Short n q → Short k q
+short_grow more s = record {
+  sign = s.sign; digits = s.digits; power = s.power; few = omega only (more, s.few); low = s.low; is = s.is;
+}
+
+abbrev size : ℕ → ℕ → ℚ
+size m e = N.◌*◌ m (2 ^ e) // (2 ^ 25)
+
+-- 2^e / 2^25 is a step of the format
+in_steps : (m e : ℕ) → nat m * step binary32 (N.◌+◌ e 124) ≡ size m e
+in_steps m e =
+    nat-mul-// m _ _
+    ∙ //_same _ _ _ _ (pow_pos 149) (pow_pos 25) (rw (pow-add 2 e 124) (omega only))
+
+abs-signed : (s : Bool) (m e : ℕ) → abs (signed s (size m e)) ≡ size m e
+abs-signed false m e = abs_of_nonneg ℚ_algebra _ (//_nonneg _ _)
+abs-signed true m e = abs-neg ℚ_algebra _ ∙ abs_of_nonneg ℚ_algebra _ (//_nonneg _ _)
+
+steps_signed : (s : Bool) (m e : ℕ) → Multiple binary32 (N.◌+◌ e 124) (signed s (size m e))
+steps_signed false m e = subst (Multiple binary32 (N.◌+◌ e 124)) (in_steps m e) (Multiple-nat binary32 (N.◌+◌ e 124) m)
+steps_signed true m e =
+    Multiple-neg binary32 _ _ (subst (Multiple binary32 (N.◌+◌ e 124)) (in_steps m e) (Multiple-nat binary32 (N.◌+◌ e 124) m))
+
+units_signed : (s : Bool) (m e : ℕ) → Multiple binary32 0 (signed s (size m e))
+units_signed s m e = Multiple_finer binary32 0 (N.◌+◌ e 124) _ omega (steps_signed s m e)
+
+-- With at most 24 digits, such a number is an f32.
+pub short_held : {q : ℚ} → Short 16777216 q → Held binary32 q
+short_held s =
+    let e = N.◌+◌ s.power 124 in
+    subst (Held binary32) (sym s.is)
+      (Held-of_Multiple binary32 e _ (steps_signed s.sign s.digits s.power)
+        (rw (abs-signed s.sign s.digits s.power, ← in_steps s.digits s.power, nat-mul-//, nat-mul-//)
+          (//_mono _ _ _ (mul-le-mul s.few omega))))
+
+pub short_size : {n : ℕ} {q : ℚ} (b : ℕ) → N.◌≤◌ (N.◌*◌ n 32) b → Short n q → abs q ≤ nat b
+short_size {n} b under s =
+    rw (s.is, abs-signed s.sign s.digits s.power)
+      ((//_le_iff _ _ b 1 (pow_pos 25) omega).1
+        (let power : N.◌≤◌ (2 ^ s.power) (2 ^ 30) = pow_mono {i = s.power} {j = 30} s.low in
+          let it = mul-le-mul s.few power in omega only (it, under)))
+
+pub in_range : (q : ℚ) → abs q ≤ nat (2 ^ 40) → InRange binary32 q
+in_range q small =
+    let top : nat (2 ^ 40) ≤ RattleFloats.Value.largest binary32 = nat_mono _ _ omega in
+    let a = ≤-abs ℚ_algebra q in
+    let b = neg-≤-abs ℚ_algebra q in
+    (lin (a & b & small & top) (reify atom) unfold follows in tt, lin (a & b & small & top) (reify atom) unfold follows in tt)
+
+-- ---- The operations
+
+pub product_exact : (x y : Float) (p r : ℚ) → HasVal x p → HasVal y r → Short 16777216 (p * r)
+    → HasVal (mul binary32 x y) (p * r)
+product_exact x y p r (x_fin, x_is) (y_fin, y_is) short =
+    let both : val x * val y ≡ p * r = ap₂ ◌*◌ x_is y_is in
+    let range : InRange binary32 (val x * val y) =
+      subst (InRange binary32) (sym both) (in_range _ (≤_trans _ _ _ (short_size 536870912 omega short) (nat_mono _ _ omega))) in
+    let (fine, is) = mul_val binary32 x y x_fin y_fin range in
+    (fine, is ∙ ap (fl binary32) both ∙ short_held short)
+
+pub units : {n : ℕ} {q : ℚ} → Short n q → Multiple binary32 0 q
+units s = subst (Multiple binary32 0) (sym s.is) (units_signed s.sign s.digits s.power)
+
+pub difference_rounds : {n k : ℕ} (x y : Float) (p r : ℚ) → HasVal x p → HasVal y r → Short n p → Short k r
+    → N.◌≤◌ n 16777216 → N.◌≤◌ k 16777216
+    → HasVal (sub binary32 x y) (fl binary32 (p - r))
+difference_rounds x y p r (x_fin, x_is) (y_fin, y_is) p_short r_short p_few r_few =
+    let both : val x - val y ≡ p - r = ap₂ ◌-◌ x_is y_is in
+    let p_size = short_size 536870912 (omega only p_few) p_short in
+    let r_size = short_size 536870912 (omega only r_few) r_short in
+    let wide : nat 536870912 + nat 536870912 ≤ nat (2 ^ 40) = rw (← nat-add) (nat_mono _ _ omega) in
+    let small : abs (p - r) ≤ nat (2 ^ 40) =
+      abs-≤ ℚ_algebra _ _
+        (lin (≤-abs ℚ_algebra p & neg-≤-abs ℚ_algebra r & p_size & r_size & wide) (reify atom) unfold follows in tt)
+        (lin (neg-≤-abs ℚ_algebra p & ≤-abs ℚ_algebra r & p_size & r_size & wide) (reify atom) unfold follows in tt) in
+    let (fine, is) = sub_val binary32 x y x_fin y_fin (subst (InRange binary32) (sym both) (in_range _ small)) in
+    (fine, is ∙ ap (fl binary32) both)
+
+-- Rounding a whole number of 2^-149s has a relative error only: nothing is lost near 0.
+pub rounded_near : (q : ℚ) → Multiple binary32 0 q → abs (fl binary32 q - q) ≤ 1 // (2 ^ 24) * abs q
+rounded_near q whole =
+    let (a, b) = fl_error_units binary32 q whole in
+    abs-≤ ℚ_algebra _ _ (lin (a & a) (reify atom) unfold follows in tt) (lin (b & b) (reify atom) unfold follows in tt)

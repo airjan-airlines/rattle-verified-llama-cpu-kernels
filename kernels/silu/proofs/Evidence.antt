@@ -1,0 +1,381 @@
+-- What the specs refuse, and that what they ask for can be met. No goal of the code uses this file.
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌^◌
+from Rattle.silu.crate.proofs.Bound use silu-mul
+from Rattle.silu.crate.proofs.Errors use mul_size, mul_size_neg
+from Rattle.silu.specs use
+    EachGated, EachSilu, IsGated, IsSilu, Near, Silu, absolute, denominator, gated_absolute,
+    gated_relative, huge, relative, silu
+from RattleFloats.Ieee use Float, fin, inf, is_nan, nan
+from RattleFloats.Proofs.Real use of_abs_le, rat-add, rat_mono, rat_reflects, ℝ_algebra
+from RattleFloats.Rounds use real
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, to_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite, val
+from RattleIntegers.Integer use negsuc, pos
+from native.List use get_elem?, length, length-replicate, replicate
+use reals.Analysis.Exp as Exp
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Field.Size use mul_cancel
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ, ◌//◌
+use reals.Solver.Order as Ord
+from std.Bool use false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev zero : Float
+zero = fin false 0 (pos 0)
+
+abbrev one : Float
+one = fin false 1 (pos 0)
+
+abbrev half : Float
+half = fin false 1 (negsuc 0)
+
+values : (val zero ≡ Q.𝟘) × (val one ≡ Q.𝟙) × (val half ≡ 1 // 2)
+unfolding val Q.computes
+values = (refl, refl, refl)
+
+-- ---- SiLU's size
+
+exp_of_minus : (x : ℝ) → 𝟘 ≤ x → (𝟘 ≤ Exp.exp (neg x)) × (Exp.exp (neg x) ≤ 𝟙) × (𝟙 - x ≤ Exp.exp (neg x))
+exp_of_minus x h =
+    (Exp.exp_nonneg _, Exp.exp-≤-one (neg x) (lin h (reify atom) unfold follows in tt), Exp.exp_lower (neg x))
+
+-- From x / 2 to x / (2 - x), where x is not negative and at most 1
+size : (x y e : ℝ)
+    → y * (𝟙 + e) ≡ x
+    → 𝟘 ≤ x
+    → (𝟘 ≤ e) × (e ≤ 𝟙) × (𝟙 - x ≤ e)
+    → (𝟘 ≤ y) × (x ≤ y + y) × (y * (𝟙 + 𝟙 - x) ≤ x)
+size x y e is X (E, l, k) =
+    let Y : 𝟘 ≤ y =
+      mul_cancel (𝟙 + e) _ _ (lin E (reify atom) unfold follows in tt)
+        (lin (of_≡ is & X) (reify atom) unfold follows in tt) in
+    (Y, lin (of_≡ is & Y ✕ l) (reify atom) unfold follows in tt,
+      lin (of_≡ is & Y ✕ k) (reify atom) unfold follows in tt)
+
+sizes : (x : ℝ) → 𝟘 ≤ x → (𝟘 ≤ silu x) × (x ≤ silu x + silu x) × (silu x * (𝟙 + 𝟙 - x) ≤ x)
+sizes x h = size x (silu x) (Exp.exp (neg x)) (silu-mul x) h (exp_of_minus x h)
+
+-- Never larger than its argument
+pub no_larger : (x : ℝ) → abs (silu x) ≤ abs x
+no_larger x =
+    let own = (Ord.≤-abs ℝ_algebra x) in
+    let turned = (Ord.neg-≤-abs ℝ_algebra x) in
+    let (p, q) = go x (silu x) (Exp.exp (neg x)) (abs x) (silu-mul x) (Exp.exp_nonneg (neg x)) own turned in
+    Ord.abs-≤ ℝ_algebra _ _ p q
+  where
+    go : (x y e a : ℝ) → y * (𝟙 + e) ≡ x → 𝟘 ≤ e → x ≤ a → neg x ≤ a → (y ≤ a) × (neg y ≤ a)
+    go x y e a is E h k =
+        let A : 𝟘 ≤ a = lin (h & k) (reify atom) unfold follows in tt in
+        let some : ¬ (𝟙 + e ≤ 𝟘) = lin E (reify atom) unfold follows in tt in
+        (mul_cancel (𝟙 + e) _ _ some (lin (of_≡ is & h & A ✕ E) (reify atom) unfold follows in tt),
+          mul_cancel (𝟙 + e) _ _ some (lin (of_≡ is & k & A ✕ E) (reify atom) unfold follows in tt))
+
+at_zero : silu (real zero) ≡ 𝟘
+at_zero =
+    let same = ap rat values.0 in
+    let it = no_larger (real zero) in
+    let none : abs (real zero) ≤ 𝟘 =
+      subst (λ v. abs v ≤ 𝟘) (sym same) (Ord.abs-≤ ℝ_algebra _ _ (nothing tt).0 (nothing tt).1) in
+    to_≡ (go _ _ it none (Ord.≤-abs ℝ_algebra _) (Ord.neg-≤-abs ℝ_algebra _))
+  where
+    nothing : Unit {0} → (𝟘 {R = ℝ} ≤ 𝟘) × (neg (𝟘 {R = ℝ}) ≤ 𝟘)
+    nothing u = (lin u (reify atom) unfold follows in tt, lin u (reify atom) unfold follows in tt)
+
+    go : (y a : ℝ) {s : ℝ} → s ≤ a → a ≤ 𝟘 → y ≤ s → neg y ≤ s → RattleFloats.Solve.Reflect.BothWays ℝ_algebra y 𝟘
+    go y a h k l m = lin (h & k & l & m) (reify atom) unfold follows in tt
+
+-- A looser form of the bound, that is easy to refute
+loosely : (y : ℝ) (r : Float)
+    → Near relative absolute y r
+    → (real r ≤ y + (rat (1 // 1000) * abs y + rat (1 // 1000)))
+      × (y ≤ real r + (rat (1 // 1000) * abs y + rat (1 // 1000)))
+loosely y r (_, h) =
+    let (p, q) = of_abs_le _ _ h in
+    go (real r) y (abs y) _ _ p q (rat_mono relative (1 // 1000) unfold Q.computes in tt)
+      (rat_mono absolute (1 // 1000) unfold Q.computes in tt) (Ord.abs_nonneg ℝ_algebra y)
+  where
+    go : (r y a p t : ℝ)
+        → neg (p * a + t) ≤ r - y
+        → r - y ≤ p * a + t
+        → p ≤ rat (1 // 1000)
+        → t ≤ rat (1 // 1000)
+        → 𝟘 ≤ a
+        → (r ≤ y + (rat (1 // 1000) * a + rat (1 // 1000))) × (y ≤ r + (rat (1 // 1000) * a + rat (1 // 1000)))
+    go r y a p t h k l m A =
+        (lin (h & k & m & l ✕ A) (reify atom) unfold follows in tt,
+          lin (h & k & m & l ✕ A) (reify atom) unfold follows in tt)
+
+one_nonneg : 𝟘 ≤ real one
+one_nonneg = rat_mono _ _ unfold val Q.computes in tt
+
+-- Every result at 1 is from 0.49 to 1.01, so 0, a result with the wrong sign and x e^x are refused.
+pub at_one : (r : Float) → IsSilu one r → (rat (49 // 100) ≤ real r) × (real r ≤ rat (101 // 100))
+at_one r h =
+    let near = loosely (silu (real one)) r (h tt) in
+    let (Y, low, high) = sizes (real one) one_nonneg in
+    go (real r) (silu (real one)) _ (real one) near Y (Ord.abs_of_nonneg ℝ_algebra _ Y) low high
+      (ap rat values.1)
+  where
+    go : (r y a x : ℝ)
+        → (r ≤ y + (rat (1 // 1000) * a + rat (1 // 1000))) × (y ≤ r + (rat (1 // 1000) * a + rat (1 // 1000)))
+        → 𝟘 ≤ y
+        → a ≡ y
+        → x ≤ y + y
+        → y * (𝟙 + 𝟙 - x) ≤ x
+        → x ≡ 𝟙
+        → (rat (49 // 100) ≤ r) × (r ≤ rat (101 // 100))
+    go r y a x h Y e l k is =
+        let s = multiple y (of_≡ is) in
+        (lin (h & Y & of_≡ e & l & k & of_≡ is & s) (reify atom) unfold follows in tt,
+          lin (h & Y & of_≡ e & l & k & of_≡ is & s) (reify atom) unfold follows in tt)
+
+-- ---- Results that are refused
+
+pub refuses_zero : ¬ IsSilu one zero
+refuses_zero h =
+    go (subst (λ v. rat (49 // 100) ≤ v) (ap rat values.0) (at_one zero h).0)
+  where
+    go : ¬ (rat {R = ℝ} (49 // 100) ≤ 𝟘)
+    go h = lin h (reify atom) unfold follows in tt
+
+pub refuses_nan : (x r : Float) → IsFinite x → is_nan r ≡ true → ¬ IsSilu x r
+refuses_nan x (nan _ _ _) finite _ h = (h finite).0
+refuses_nan x (inf _) finite never _ = false≢true never
+refuses_nan x (fin _ _ _) finite never _ = false≢true never
+
+pub refuses_infinity : (x : Float) (s : _) → IsFinite x → ¬ IsSilu x (inf s)
+refuses_infinity x s finite h = (h finite).0
+
+-- The argument itself, at 1/2
+pub refuses_argument : ¬ IsSilu half half
+refuses_argument h =
+    let positive : 𝟘 ≤ real half = rat_mono _ _ unfold val Q.computes in tt in
+    let (Y, _, high) = sizes (real half) positive in
+    go (silu (real half)) _ (real half) (loosely (silu (real half)) half (h tt)) Y
+      (Ord.abs_of_nonneg ℝ_algebra _ Y) high (ap rat values.2)
+  where
+    go : (y a x : ℝ)
+        → (x ≤ y + (rat (1 // 1000) * a + rat (1 // 1000))) × (y ≤ x + (rat (1 // 1000) * a + rat (1 // 1000)))
+        → 𝟘 ≤ y
+        → a ≡ y
+        → y * (𝟙 + 𝟙 - x) ≤ x
+        → x ≡ rat (1 // 2)
+        → ⊥
+    go y a x h Y e k is =
+        lin (h & Y & of_≡ e & k & of_≡ is & multiple y (of_≡ is)) (reify atom) unfold follows in tt
+
+-- A slice of zeros
+pub refuses_zeros : (more others : List Float) → ¬ EachSilu (one ∷ more) (zero ∷ others)
+refuses_zeros more others h = refuses_zero (h.1 0 one zero refl refl).0
+
+-- The last element left as it was, at 0
+pub refuses_unwritten_last : (r : Float) → ¬ EachSilu (one ∷ one ∷ []) (r ∷ zero ∷ [])
+refuses_unwritten_last r h = refuses_zero (h.1 1 one zero refl refl).0
+
+-- The last element dropped
+pub refuses_shorter : (r : Float) → ¬ EachSilu (one ∷ one ∷ []) (r ∷ [])
+refuses_shorter r h = absurd (omega only h.0)
+
+-- Good results for the elements one place on
+pub refuses_shifted : (r s : Float) → IsSilu one r → ¬ EachSilu (zero ∷ one ∷ []) (r ∷ s ∷ [])
+refuses_shifted r s good h =
+    go (real r) (silu (real zero)) _ (at_one r good).0
+      (loosely (silu (real zero)) r ((h.1 0 zero r refl refl).0 tt)) at_zero
+      (ap abs at_zero ∙ Ord.abs_of_nonneg ℝ_algebra 𝟘 (Ord.≤_refl ℝ_algebra 𝟘))
+  where
+    go : (r y a : ℝ)
+        → rat (49 // 100) ≤ r
+        → (r ≤ y + (rat (1 // 1000) * a + rat (1 // 1000))) × (y ≤ r + (rat (1 // 1000) * a + rat (1 // 1000)))
+        → y ≡ 𝟘
+        → a ≡ 𝟘
+        → ⊥
+    go r y a l h e k = lin (l & h & of_≡ e & of_≡ k) (reify atom) unfold follows in tt
+
+-- ---- What `requires` and the premises ask for can be met
+
+-- Any arguments of any length, with NaNs and infinities among them, have a slice to write to.
+pub has_target : (xs : List Float) → (ys : List Float) × (length ys ≡ length xs)
+has_target xs = (replicate (length xs) zero, length-replicate (length xs) zero)
+
+-- Half of f32's range
+abbrev HasRoom : ℝ → Type 0
+HasRoom y = abs y ≤ rat (Q.nat (2 ^ 127))
+
+-- With room for the product, the bound holds and no result is infinite.
+pub within_range : (x g r : Float)
+    → IsFinite x
+    → IsFinite g
+    → IsGated x g r
+    → HasRoom (silu (real x) * real g)
+    → Near gated_relative (gated_absolute g) (silu (real x) * real g) r
+within_range x g r p q h room =
+    let (number, near, top, bottom) = h p q in
+    let (low, high) = of_abs_le _ _ room in
+    by_kind r number near top bottom low high
+  where
+    big : (m : ℝ) → rat huge ≤ m → m ≤ rat (Q.nat (2 ^ 127)) → ⊥
+    big m h k = lin (h & k) (reify atom) unfold follows in tt
+
+    little : (m : ℝ) → m ≤ neg (rat huge) → neg (rat (Q.nat (2 ^ 127))) ≤ m → ⊥
+    little m h k = lin (h & k) (reify atom) unfold follows in tt
+
+    by_kind : (r : Float) {m : ℝ} {a b : ℚ}
+        → is_nan r ≡ false
+        → (IsFinite r → Near a b m r)
+        → (r ≡ inf false → rat huge ≤ m)
+        → (r ≡ inf true → m ≤ neg (rat huge))
+        → neg (rat (Q.nat (2 ^ 127))) ≤ m
+        → m ≤ rat (Q.nat (2 ^ 127))
+        → Near a b m r
+    by_kind (fin _ _ _) _ near _ _ _ _ = near tt
+    by_kind (inf false) _ _ top _ _ high = absurd (big _ (top refl) high)
+    by_kind (inf true) _ _ _ bottom low _ = absurd (little _ (bottom refl) low)
+    by_kind (nan _ _ _) never _ _ _ _ _ = absurd (false≢true (sym never))
+
+-- No product leaves the range if both factors are below 2 ^ 63, whatever their signs.
+pub has_room : (x g : ℝ)
+    → abs x ≤ rat ((2 ^ 63) // 1)
+    → abs g ≤ rat ((2 ^ 63) // 1)
+    → HasRoom (silu x * g)
+has_room x g h k =
+    let y = silu x in
+    let small = Ord.≤_refl ℝ_algebra (abs g) in
+    let up = mul_size y g (abs y) (abs g) (Ord.≤-abs ℝ_algebra y) (Ord.neg-≤-abs ℝ_algebra y) (Ord.≤-abs ℝ_algebra g) (Ord.neg-≤-abs ℝ_algebra g) in
+    let down = mul_size_neg y g (abs y) (abs g) (Ord.≤-abs ℝ_algebra y) (Ord.neg-≤-abs ℝ_algebra y) (Ord.≤-abs ℝ_algebra g) (Ord.neg-≤-abs ℝ_algebra g) in
+    let most = go (abs y) (abs x) (abs g) (no_larger x) h k (Ord.abs_nonneg ℝ_algebra y) (Ord.abs_nonneg ℝ_algebra g) in
+    Ord.abs-≤ ℝ_algebra _ _ (chain _ _ _ up most) (chain _ _ _ down most)
+  where
+    chain : (a b c : ℝ) → a ≤ b → b ≤ c → a ≤ c
+    chain a b c h k = lin (h & k) (reify atom) unfold follows in tt
+
+    go : (y x g : ℝ)
+        → y ≤ x
+        → x ≤ rat ((2 ^ 63) // 1)
+        → g ≤ rat ((2 ^ 63) // 1)
+        → 𝟘 ≤ y
+        → 𝟘 ≤ g
+        → y * g ≤ rat ((2 ^ 127) // 1)
+    go y x g h k l Y G =
+        let m : y ≤ rat ((2 ^ 63) // 1) = lin (h & k) (reify atom) unfold follows in tt in
+        lin (m ✕ G & l) (reify atom) unfold follows in tt
+
+-- ---- With a gate
+
+gated_loosely : (y : ℝ) (r : Float)
+    → Near gated_relative (gated_absolute one) y r
+    → (real r ≤ y + (rat (1 // 1000) * abs y + rat (1 // 1000)))
+      × (y ≤ real r + (rat (1 // 1000) * abs y + rat (1 // 1000)))
+gated_loosely y r (_, h) =
+    let (p, q) = of_abs_le _ _ h in
+    go (real r) y (abs y) _ _ p q (rat_mono gated_relative (1 // 1000) unfold Q.computes in tt)
+      (rat_mono (gated_absolute one) (1 // 1000) unfold val Q.computes in tt) (Ord.abs_nonneg ℝ_algebra y)
+  where
+    go : (r y a p t : ℝ)
+        → neg (p * a + t) ≤ r - y
+        → r - y ≤ p * a + t
+        → p ≤ rat (1 // 1000)
+        → t ≤ rat (1 // 1000)
+        → 𝟘 ≤ a
+        → (r ≤ y + (rat (1 // 1000) * a + rat (1 // 1000))) × (y ≤ r + (rat (1 // 1000) * a + rat (1 // 1000)))
+    go r y a p t h k l m A =
+        (lin (h & k & m & l ✕ A) (reify atom) unfold follows in tt,
+          lin (h & k & m & l ✕ A) (reify atom) unfold follows in tt)
+
+pub gated_refuses_zero : ¬ IsGated one one zero
+gated_refuses_zero h =
+    let (Y, low, _) = sizes (real one) one_nonneg in
+    let least = rat_mono (val one) (Q.nat (2 ^ 63)) unfold val Q.computes in tt in
+    let small = Ord.abs-≤ ℝ_algebra (real one) _ least (go₀ (real one) _ one_nonneg least) in
+    let near = gated_loosely (silu (real one) * real one) zero (within_range _ _ _ tt tt h (has_room (real one) (real one) small small)) in
+    go (silu (real one)) (real one) (real zero) _ near Y (Ord.abs_of_nonneg ℝ_algebra _ (go₁ _ _ Y one_nonneg)) low
+      (ap rat values.1) (ap rat values.0)
+  where
+    go₀ : (x b : ℝ) → 𝟘 ≤ x → x ≤ b → neg x ≤ b
+    go₀ x b h k = lin (h & k) (reify atom) unfold follows in tt
+
+    go₁ : (y g : ℝ) → 𝟘 ≤ y → 𝟘 ≤ g → 𝟘 ≤ y * g
+    go₁ y g h k = lin (h ✕ k) (reify atom) unfold follows in tt
+
+    go : (y x r a : ℝ)
+        → (r ≤ y * x + (rat (1 // 1000) * a + rat (1 // 1000))) × (y * x ≤ r + (rat (1 // 1000) * a + rat (1 // 1000)))
+        → 𝟘 ≤ y
+        → a ≡ y * x
+        → x ≤ y + y
+        → x ≡ 𝟙
+        → r ≡ 𝟘
+        → ⊥
+    go y x r a h Y e l is none =
+        lin (h & Y & of_≡ e & l & of_≡ is & of_≡ none & multiple y (of_≡ is)) (reify atom)
+          unfold follows in tt
+
+pub gated_refuses_nan : (x g r : Float) → IsFinite x → IsFinite g → is_nan r ≡ true → ¬ IsGated x g r
+gated_refuses_nan x g r p q bad h = false≢true (sym (h p q).0 ∙ bad)
+
+pub gated_refuses_unwritten_last : (r : Float) → ¬ EachGated (one ∷ one ∷ []) (one ∷ one ∷ []) (r ∷ zero ∷ [])
+gated_refuses_unwritten_last r h = gated_refuses_zero (h.1 1 one one zero refl refl refl).0
+
+pub gated_refuses_shorter : (r : Float) → ¬ EachGated (one ∷ one ∷ []) (one ∷ one ∷ []) (r ∷ [])
+gated_refuses_shorter r h = absurd (omega only h.0)
+
+-- Good gated results for the elements one place on
+pub gated_at_one : (r : Float) → IsGated one one r → rat (48 // 100) ≤ real r
+gated_at_one r h =
+    let (Y, low, _) = sizes (real one) one_nonneg in
+    let least = rat_mono (val one) (Q.nat (2 ^ 63)) unfold val Q.computes in tt in
+    let turned = Ord.neg-≤-abs ℝ_algebra (real one) in
+    let small = Ord.abs-≤ ℝ_algebra (real one) _ least (go₀ (real one) _ one_nonneg least) in
+    let near = gated_loosely (silu (real one) * real one) r (within_range _ _ _ tt tt h (has_room (real one) (real one) small small)) in
+    go (silu (real one)) (real one) (real r) _ near Y (Ord.abs_of_nonneg ℝ_algebra _ (go₁ _ _ Y one_nonneg)) low
+      (ap rat values.1)
+  where
+    go₀ : (x b : ℝ) → 𝟘 ≤ x → x ≤ b → neg x ≤ b
+    go₀ x b h k = lin (h & k) (reify atom) unfold follows in tt
+
+    go₁ : (y g : ℝ) → 𝟘 ≤ y → 𝟘 ≤ g → 𝟘 ≤ y * g
+    go₁ y g h k = lin (h ✕ k) (reify atom) unfold follows in tt
+
+    go : (y x r a : ℝ)
+        → (r ≤ y * x + (rat (1 // 1000) * a + rat (1 // 1000))) × (y * x ≤ r + (rat (1 // 1000) * a + rat (1 // 1000)))
+        → 𝟘 ≤ y
+        → a ≡ y * x
+        → x ≤ y + y
+        → x ≡ 𝟙
+        → rat (48 // 100) ≤ r
+    go y x r a h Y e l is =
+        lin (h & Y & of_≡ e & l & of_≡ is & multiple y (of_≡ is)) (reify atom) unfold follows in tt
+
+pub gated_refuses_shifted : (r s : Float)
+    → IsGated one one r
+    → ¬ EachGated (zero ∷ one ∷ []) (one ∷ one ∷ []) (r ∷ s ∷ [])
+gated_refuses_shifted r s good h =
+    let o = real one in
+    let none : silu (real zero) * o ≡ 𝟘 = ap (λ v. v * o) at_zero ∙ to_≡ (go₂ o) in
+    let zero_small = Ord.abs-≤ ℝ_algebra (real zero) (rat ((2 ^ 63) // 1))
+      (rat_mono (val zero) (Q.nat (2 ^ 63)) unfold val Q.computes in tt)
+      (go₀ (real zero) _ (rat_mono Q.𝟘 (val zero) unfold val Q.computes in tt)
+        (rat_mono (val zero) (Q.nat (2 ^ 63)) unfold val Q.computes in tt)) in
+    let least = rat_mono (val one) (Q.nat (2 ^ 63)) unfold val Q.computes in tt in
+    let small = Ord.abs-≤ ℝ_algebra o _ least (go₀ o _ one_nonneg least) in
+    let near = gated_loosely (silu (real zero) * o) r
+      (within_range _ _ _ tt tt (h.1 0 zero one r refl refl refl).0 (has_room (real zero) o zero_small small)) in
+    go (real r) _ _ (gated_at_one r good) near none
+      (ap abs none ∙ Ord.abs_of_nonneg ℝ_algebra 𝟘 (Ord.≤_refl ℝ_algebra 𝟘))
+  where
+    go₀ : (x b : ℝ) → 𝟘 ≤ x → x ≤ b → neg x ≤ b
+    go₀ x b h k = lin (h & k) (reify atom) unfold follows in tt
+
+    go₂ : (o : ℝ) → RattleFloats.Solve.Reflect.BothWays ℝ_algebra (𝟘 * o) 𝟘
+    go₂ o = lin tt (reify atom) unfold follows in tt
+
+    go : (r y a : ℝ)
+        → rat (48 // 100) ≤ r
+        → (r ≤ y + (rat (1 // 1000) * a + rat (1 // 1000))) × (y ≤ r + (rat (1 // 1000) * a + rat (1 // 1000)))
+        → y ≡ 𝟘
+        → a ≡ 𝟘
+        → ⊥
+    go r y a l h e k = lin (l & h & of_≡ e & of_≡ k) (reify atom) unfold follows in tt

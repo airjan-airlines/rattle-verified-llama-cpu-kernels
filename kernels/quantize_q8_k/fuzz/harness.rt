@@ -1,0 +1,58 @@
+// ---- The harness, which stands where the kernel has `main`. It reads rows, each a count of blocks and then their
+// floats, and writes each block's d, qs and bsums, little-endian.
+
+use std::io;
+
+#[partial]
+fn word(bytes: &[u8], at: usize) -> u32 {
+    let a = [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
+    u32::from_le_bytes(a)
+}
+
+#[unconfined]
+fn main() {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        match io::read(0, &mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                let mut k = 0usize;
+                while k < n {
+                    bytes.push(buffer[k]);
+                    k += 1;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let blocks = word(&bytes, at) as usize;
+        at += 4;
+        let mut x: Vec<f32> = Vec::new();
+        let mut y: Vec<BlockQ8K> = Vec::new();
+        let mut i = 0usize;
+        while i < blocks {
+            let mut k = 0usize;
+            while k < 256 {
+                x.push(f32::from_bits(word(&bytes, at)));
+                at += 4;
+                k += 1;
+            }
+            // Not zeros, so that a field which is never written shows.
+            y.push(BlockQ8K { d: 7.0, qs: [85; 256], bsums: [21845; 16] });
+            i += 1;
+        }
+        quantize_row(&x, &mut y);
+        let mut out: Vec<u8> = Vec::new();
+        i = 0;
+        while i < blocks {
+            for b in y[i].d.to_bits().to_le_bytes() { out.push(b); }
+            for q in y[i].qs { for b in q.to_le_bytes() { out.push(b); } }
+            for s in y[i].bsums { for b in s.to_le_bytes() { out.push(b); } }
+            i += 1;
+        }
+        let _ = io::write_all(1, &out);
+    }
+}

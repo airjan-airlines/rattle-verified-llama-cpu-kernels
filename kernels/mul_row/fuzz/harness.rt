@@ -1,0 +1,68 @@
+
+// ---- The harness, which stands where the kernel has `main`. It reads cases, and writes each result's bits. All scratch
+// is filled with garbage first (NaN scales, wrong quants and sums), since the contract says that it doesn't matter.
+
+use std::io;
+
+#[partial]
+fn next_byte(bytes: &[u8], at: &mut usize) -> u8 {
+    let b = bytes[*at];
+    *at += 1;
+    b
+}
+
+#[partial]
+fn next_word(bytes: &[u8], at: &mut usize) -> u32 {
+    let a = [next_byte(bytes, at), next_byte(bytes, at), next_byte(bytes, at), next_byte(bytes, at)];
+    u32::from_le_bytes(a)
+}
+
+#[unconfined]
+fn main() {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        match io::read(0, &mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                let mut k = 0usize;
+                while k < n {
+                    bytes.push(buffer[k]);
+                    k += 1;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let nan = f32::from_bits(0x7fc00000);
+    let mut out: Vec<u8> = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let format = next_word(&bytes, &mut at);
+        let nb = next_word(&bytes, &mut at) as usize;
+        let size = if format == 4 { 144usize } else { 210usize };
+        let mut w: Vec<u8> = Vec::new();
+        let mut x: Vec<f32> = Vec::new();
+        let mut quants: Vec<BlockQ8K> = Vec::new();
+        let mut i = 0usize;
+        while i < nb * size { w.push(next_byte(&bytes, &mut at)); i += 1; }
+        i = 0;
+        while i < nb * 256 { x.push(f32::from_bits(next_word(&bytes, &mut at))); i += 1; }
+        i = 0;
+        while i < nb { quants.push(BlockQ8K { d: nan, qs: [77; 256], bsums: [999; 16] }); i += 1; }
+        i = 0;
+        let r = if format == 4 {
+            let mut weights: Vec<BlockQ4K> = Vec::new();
+            while i < nb { weights.push(BlockQ4K { scales: [201; 12], qs: [93; 128], d: nan, dmin: nan }); i += 1; }
+            dot_q4_k(&w, &x, &mut weights, &mut quants)
+        } else {
+            let mut weights: Vec<BlockQ6K> = Vec::new();
+            while i < nb { weights.push(BlockQ6K { ql: [93; 128], qh: [57; 64], scales: [-77; 16], d: nan }); i += 1; }
+            dot_q6_k(&w, &x, &mut weights, &mut quants)
+        };
+        for b in r.to_bits().to_le_bytes() {
+            out.push(b);
+        }
+    }
+    let _ = io::write_all(1, &out);
+}

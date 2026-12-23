@@ -1,0 +1,183 @@
+-- One element of the result: x times the scale, rounded to f32.
+from Prim.Native.Nat use ℕ, ◌^◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.rms_norm.crate.proofs.Inverse use abs_off, inverse_nonneg, off_abs
+from Rattle.rms_norm.crate.proofs.Mean use mean_of, mean_times
+from Rattle.rms_norm.crate.proofs.Roots use Off, Off-widen, chain_signed, times_exact
+from Rattle.rms_norm.crate.proofs.Sums use square_in, squares_nonneg
+from Rattle.rms_norm.specs use IsInverse, Near, Row, absolute, inverse_error, normal, radicand, relative, squares
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, Format, binary32, binary64
+from RattleFloats.Proofs.FloatOps use Gives, InRange, Made, mul_val, round_gives, rounded_made
+from RattleFloats.Proofs.Real use abs_le, of_abs_le, rat-add, rat-mul, rat_mono, rat_nonneg, rat_pos, rat_reflects, ℝ_algebra
+from RattleFloats.Proofs.Rounding use fl_error
+from RattleFloats.Proofs.Sizes use rat-abs
+from RattleFloats.Rounds use real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, fl, underflow_error, unit_error, val
+from native.List use get_elem?, length
+from reals.Analysis.Sqrt use inv_sqrt, inv_sqrt-mul-sqrt, sqrt, sqrt-mul-sqrt_of_nonneg
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use //_nonneg, mul_nonneg, nat_mono, ℚ_algebra
+use reals.Solver.Linear as Linear
+use reals.Solver.Order as Ord
+from std.List use List
+from std.Logic use inl
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `fl` over the reals, for either sign. Copied from `kernels/silu/proofs/Errors.antt`.
+pub fl_near : (f : Format) (q : ℚ)
+    → Off (rat (unit_error f) * abs (rat q) + rat (underflow_error f)) (rat (fl f q)) (rat q)
+fl_near f q =
+    let (h, k) = fl_error f q in
+    let e = Q.◌+◌ (Q.◌*◌ (unit_error f) (Q.abs q)) (underflow_error f) in
+    let is : rat {R = ℝ} e ≡ rat (unit_error f) * abs (rat q) + rat (underflow_error f) =
+      rat-add _ _
+      ∙ ap (λ z. z + rat (underflow_error f))
+          (rat-mul _ _ ∙ ap (λ z. rat (unit_error f) * z) (rat-abs ℝ_algebra q)) in
+    (subst (λ z. rat (fl f q) ≤ z) (rat-add q e ∙ ap (λ z. rat q + z) is) (rat_mono _ _ h),
+      subst (λ z. rat q ≤ z) (rat-add (fl f q) e ∙ ap (λ z. rat (fl f q) + z) is) (rat_mono _ _ k))
+
+pub narrowed : (x : Float) → IsFinite x → InRange binary32 (val x) → HasVal (F.rounded binary32 x) (fl binary32 (val x))
+narrowed x own range = made (F.rounded binary32 x) (val x) range (rounded_made binary32 x own)
+  where
+    made : (r : Float) (q : ℚ) → InRange binary32 q → Made binary32 r q → HasVal r (fl binary32 q)
+    made r q range (s, a, c, C, is, e) =
+        subst (λ z. HasVal z (fl binary32 q)) (sym is)
+          (subst (λ z. HasVal (F.round binary32 s a c) (fl binary32 z)) (sym e)
+            (round_gives binary32 s a c C (inl (subst (InRange binary32) e range))))
+
+-- No |x| / √R is above √n, which is at most 2^10.
+pub normal_small : (xs : List Float) (eps x : Float) (i : ℕ)
+    → 0 <ℕ length xs
+    → length xs ≤ℕ 2 ^ 20
+    → Q.◌≤◌ Q.𝟘 (val eps)
+    → Q.◌<◌ Q.𝟘 (radicand xs eps)
+    → get_elem? xs i ≡ some x
+    → abs (normal xs eps x) ≤ rat (nat (2 ^ 10))
+normal_small xs eps x i enough few eps₀ above at =
+    let M = mean_of (squares xs) (length xs) in
+    let R = radicand xs eps in
+    let M₀ : Q.◌≤◌ Q.𝟘 M = mul_nonneg _ _ (squares_nonneg xs) (//_nonneg 1 _) in
+    let below : Q.◌≤◌ (Q.◌*◌ (val x) (val x)) (Q.◌*◌ (nat (2 ^ 20)) R) =
+      S.lin (square_in xs i x at S.& mean_times (squares xs) (length xs) enough S.& nat_mono _ _ few S.✕ M₀ S.& eps₀)
+        (reify atom) unfold follows in tt in
+    let R₀ : Q.◌≤◌ Q.𝟘 R = S.lin above (reify atom) unfold follows in tt in
+    let below' = subst (λ t. t ≤ rat (nat (2 ^ 20)) * rat R) (rat-mul _ _) (subst (λ t. rat (Q.◌*◌ (val x) (val x)) ≤ t) (rat-mul _ _) (rat_mono _ _ below)) in
+    let y = normal xs eps x in
+    Ord.≤_of_squares ℝ_algebra _ _ (rat_nonneg _ (//_nonneg _ 1)) (
+      go (real x) (inv_sqrt R) (sqrt (rat R)) (rat R) (abs y) (inv_sqrt-mul-sqrt R above)
+        (sqrt-mul-sqrt_of_nonneg _ (rat_nonneg R R₀)) (Ord.abs-square ℝ_algebra y) below')
+  where
+    one : (i s R : ℝ) → i * s ≡ 𝟙 → s * s ≡ R → R * (i * i) ≤ 𝟙
+    one i s R e k = lin (multiple (i * s) (of_≡ e) & of_≡ e & multiple (i * i) (of_≡ k)) (reify atom) unfold follows in tt
+
+    go : (x i s R a : ℝ)
+        → i * s ≡ 𝟙
+        → s * s ≡ R
+        → a * a ≡ x * i * (x * i)
+        → x * x ≤ rat (nat (2 ^ 20)) * R
+        → a * a ≤ rat (nat (2 ^ 10)) * rat (nat (2 ^ 10))
+    go x i s R a e k same h =
+        lin (one i s R e k & of_≡ same & h ✕ Linear.square_nonneg ℝ_algebra i) (reify atom) unfold follows in tt
+
+-- y is x i, and the factor c is off from i by a part E.
+pub scaled_by : (x i c E : ℝ) → Off (E * i) c i → 𝟘 ≤ E → 𝟘 ≤ i → Off (E * abs (x * i) + 𝟘) (x * c) (x * i)
+scaled_by x i c E h E₀ I =
+    let size : abs (x * i) ≡ abs x * i = Ord.abs-mul ℝ_algebra x i ∙ ap (λ t. abs x * t) (Ord.abs_of_nonneg ℝ_algebra i I) in
+    let E' : 𝟘 ≤ E * i = lin (E₀ ✕ I) (reify atom) unfold follows in tt in
+    let t = times_exact (E * i) c i x (abs x) E' (Ord.≤-abs ℝ_algebra x, Ord.neg-≤-abs ℝ_algebra x) h in
+    (lin (t.0 & multiple E (of_≡ size)) (reify atom) unfold follows in tt,
+      lin (t.1 & multiple E (of_≡ size)) (reify atom) unfold follows in tt)
+
+pub low_end : (p : ℚ) (m : ℕ) → neg {R = ℝ} (rat p) ≤ rat (nat m) → Q.◌≤◌ Q.𝟘 (Q.◌+◌ p (nat m))
+low_end p m h = rat_reflects _ _ (subst (λ t. 𝟘 ≤ t) (sym (rat-add p _)) (lin h (reify atom) unfold follows in tt))
+
+pub element_near : (xs : List Float) (eps x c : Float) (i : ℕ)
+    → Row xs eps
+    → get_elem? xs i ≡ some x
+    → IsFinite x
+    → IsInverse xs eps c
+    → Near (relative (length xs)) absolute (normal xs eps x) (F.rounded binary32 (F.mul binary64 x c))
+element_near xs eps x c i (enough, few, _, _, eps₀, above) at x_own (c_own, c_near) =
+    let N = length xs in
+    let R = radicand xs eps in
+    let y = normal xs eps x in
+    let A = abs y in
+    let own : (y ≤ A) × (neg y ≤ A) = (Ord.≤-abs ℝ_algebra y, Ord.neg-≤-abs ℝ_algebra y) in
+    let A₀ = Ord.abs_nonneg ℝ_algebra y in
+    let A₁ = normal_small xs eps x i enough few eps₀ above at in
+    let I₀ = inverse_nonneg R above in
+    let N₀ : Q.◌≤◌ Q.𝟘 (nat N) = //_nonneg _ _ in
+    let N₁ : Q.◌≤◌ (nat N) (nat (2 ^ 20)) = nat_mono _ _ few in
+    let E = rat (inverse_error N) in
+    let E₀ : 𝟘 ≤ E = rat_nonneg _ (S.lin N₀ (reify atom) unfold follows in tt) in
+    let E₁ : E ≤ rat (1 // (2 ^ 33)) = rat_mono _ _ (S.lin N₁ (reify atom) unfold follows in tt) in
+    let z = rat {R = ℝ} Q.𝟘 in
+    let p = Q.◌*◌ (val x) (val c) in
+    let exact : Off (E * A + z) (rat p) y =
+      subst (λ t. Off (E * A + z) t y) (sym (rat-mul (val x) (val c)))
+        (scaled_by (real x) (inv_sqrt R) (real c) E (abs_off _ _ _ c_near) E₀ I₀) in
+    let p_size = within (rat p) y A E z exact own E₁ A₀ A₁ refl in
+    let (q_own, q_is) = mul_val binary64 x c x_own c_own
+      (S.lin (low_end p (2 ^ 11) p_size.1) (reify atom) unfold follows in tt,
+        S.lin (rat_reflects _ (nat (2 ^ 11)) (p_size.0)) (reify atom) unfold follows in tt) in
+    let q = F.mul binary64 x c in
+    let first =
+      chain_signed E (rat (1 // (2 ^ 53))) (rat (1 // (2 ^ 80))) z (rat (1 // (2 ^ 1075))) (rat (1 // (2 ^ 1000)))
+        y (rat p) (real q) A (abs (rat p)) (rat_nonneg _ (//_nonneg 1 _)) (lin E₁ (reify atom) unfold follows in tt) A₀ (lin A₀ (reify atom) unfold follows in tt) own (Ord.abs-≤ ℝ_algebra (rat p)) exact
+        (subst (λ t. Off (rat (1 // (2 ^ 53)) * abs (rat p) + rat (1 // (2 ^ 1075))) (rat t) (rat p)) (sym q_is) (fl_near binary64 p)) in
+    let q_near : Off (rat (1 // (2 ^ 53)) * abs (rat p) + rat (1 // (2 ^ 1075))) (real q) (rat p) = subst (λ t. Off (rat (1 // (2 ^ 53)) * abs (rat p) + rat (1 // (2 ^ 1075))) (rat t) (rat p)) (sym q_is) (fl_near binary64 p) in
+    let q_small = after (real q) (rat p) (abs (rat p)) q_near (Ord.abs-≤ ℝ_algebra (rat p) _ p_size.0 p_size.1) p_size in
+    let (r_own, r_is) = narrowed q q_own
+      (S.lin (low_end (val q) (2 ^ 12) q_small.1) (reify atom) unfold follows in tt,
+        S.lin (rat_reflects _ (nat (2 ^ 12)) (q_small.0)) (reify atom) unfold follows in tt) in
+    let r = F.rounded binary32 q in
+    let second =
+      chain_signed (E + rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 80))) (rat (1 // (2 ^ 24))) (rat (1 // (2 ^ 56))) (rat (1 // (2 ^ 1000)))
+        (rat (1 // (2 ^ 150))) (rat absolute) y (real q) (real r) A (abs (real q)) (rat_nonneg _ (//_nonneg 1 _))
+        (lin E₁ (reify atom) unfold follows in tt) A₀
+        (room A) own (Ord.abs-≤ ℝ_algebra (real q)) first
+        (subst (λ t. Off (rat (1 // (2 ^ 24)) * abs (real q) + rat (1 // (2 ^ 150))) (rat t) (real q)) (sym r_is) (fl_near binary32 (val q))) in
+    (r_own, off_abs _ _ _ (Off-widen _ _ _ _ (total _ _ A _ (sum5 (inverse_error N) (relative N) (S.lin (N₀ S.& N₁) (reify atom) unfold follows in tt)) A₀) second))
+  where
+    within : (p y A E z : ℝ)
+        → Off (E * A + z) p y
+        → (y ≤ A) × (neg y ≤ A)
+        → E ≤ rat (1 // (2 ^ 33))
+        → 𝟘 ≤ A
+        → A ≤ rat (nat (2 ^ 10))
+        → z ≡ 𝟘
+        → (p ≤ rat (nat (2 ^ 11))) × (neg p ≤ rat (nat (2 ^ 11)))
+    within p y A E z h own E₁ A₀ A₁ e =
+        (lin (h.0 & own.0 & E₁ ✕ A₀ & A₀ & A₁ & of_≡ e) (reify atom) unfold follows in tt,
+          lin (h.1 & own.1 & E₁ ✕ A₀ & A₀ & A₁ & of_≡ e) (reify atom) unfold follows in tt)
+
+    after : (q p a : ℝ)
+        → Off (rat (1 // (2 ^ 53)) * a + rat (1 // (2 ^ 1075))) q p
+        → a ≤ rat (nat (2 ^ 11))
+        → (p ≤ rat (nat (2 ^ 11))) × (neg p ≤ rat (nat (2 ^ 11)))
+        → (q ≤ rat (nat (2 ^ 12))) × (neg q ≤ rat (nat (2 ^ 12)))
+    after q p a h k own =
+        (lin (h.0 & k & own.0) (reify atom) unfold follows in tt, lin (h.1 & k & own.1) (reify atom) unfold follows in tt)
+
+    room : (A : ℝ) → rat {R = ℝ} (1 // (2 ^ 1000)) + rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 24)) * rat (1 // (2 ^ 1000)) ≤ rat absolute
+    room A =
+        lin (of_≡ (rat-add (1 // (2 ^ 150)) (1 // (2 ^ 700)))) (reify atom) unfold follows in tt
+
+    -- The five errors add up to no more than the relative bound.
+    sum5 : (e r : ℚ)
+        → Q.◌≤◌ (Q.◌+◌ (Q.◌+◌ (Q.◌+◌ (Q.◌+◌ e (1 // (2 ^ 53))) (1 // (2 ^ 80))) (1 // (2 ^ 24))) (1 // (2 ^ 56))) r
+        → rat {R = ℝ} e + rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 80)) + rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 56)) ≤ rat r
+    sum5 e r h =
+        lin (rat_mono _ _ h & of_≡ (rat-add (Q.◌+◌ (Q.◌+◌ (Q.◌+◌ e (1 // (2 ^ 53))) (1 // (2 ^ 80))) (1 // (2 ^ 24))) (1 // (2 ^ 56)))
+          & of_≡ (rat-add (Q.◌+◌ (Q.◌+◌ e (1 // (2 ^ 53))) (1 // (2 ^ 80))) (1 // (2 ^ 24)))
+          & of_≡ (rat-add (Q.◌+◌ e (1 // (2 ^ 53))) (1 // (2 ^ 80))) & of_≡ (rat-add e (1 // (2 ^ 53)))) (reify atom) unfold follows in tt
+
+    total : (a b A k : ℝ) → a ≤ b → 𝟘 ≤ A → a * A + k ≤ b * A + k
+    total a b A k h A₀ = lin (h ✕ A₀) (reify atom) unfold follows in tt

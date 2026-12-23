@@ -1,0 +1,32 @@
+id	mutation	proof	first goals that fail	fuzz, seed 1, 9962 blocks
+m00	none (control)	ACCEPTED		0 blocks differ, 0 bounds broken
+m01	peak: > to <	refused (exit 1)	peak-loop-i-preserved	7859 blocks differ, 1808424 bounds broken
+m02	peak: > to >=, so the last of equals	refused (exit 1)	peak-loop-i-preserved	1250 blocks differ, 1250 bounds broken
+m03	peak: signed comparison	refused (exit 1)	peak-loop-i-preserved	3316 blocks differ, 45591 bounds broken
+m04	peak: loses the sign	refused (exit 1)	peak-loop-i-preserved	3316 blocks differ, 3316 bounds broken
+m05	peak: starts at 1	refused (exit 1)	peak-loop-i-init	801 blocks differ, 817 bounds broken
+m06	peak: last float skipped	refused (exit 1)	peak-returns-clause-largest	19 blocks differ, 42 bounds broken
+m07	scale: wrong sign	refused (exit 1)	scaling	7859 blocks differ, 7859 bounds broken
+m08	scale: -128 (upstream's older form)	refused (exit 1)	scaling	7859 blocks differ, 334741 bounds broken
+m09	d: not inverted	refused (exit 1)	quantize_block-returns	7859 blocks differ, 1798935 bounds broken
+m10	d: max / -127, one rounding fewer	refused (exit 1)	quantize_block-returns	2102 blocks differ, 26 bounds broken
+m11	rounds toward zero	refused (exit 1)	parts	7105 blocks differ, 505744 bounds broken
+m12	rounds ties away from zero	refused (exit 1)	parts	757 blocks differ, 0 bounds broken
+m13	quants: last one dropped	refused (exit 1)	quantize_all-returns-clause-range, quantize_all-returns-clause-near, quantize_all-returns-clause-exact	5994 blocks differ, 5992 bounds broken
+m14	quants: index off by one	refused (exit 1)	quantize_all-loop-i-preserved	7859 blocks differ, 1409931 bounds broken
+m15	quants: divides	refused (exit 1)	not_nan_div-whole, parts	7859 blocks differ, 2115636 bounds broken
+m16	sums: - for +	refused (exit 1)	sums-overflow_add-sum, sums-loop-k-preserved	7859 blocks differ, 106470 bounds broken
+m17	sums: last addend skipped	refused (exit 1)	sums-loop-j-preserved	6933 blocks differ, 94302 bounds broken
+m18	sums: wrong stride	refused (exit 1)	sums-loop-k-preserved	7783 blocks differ, 97699 bounds broken
+m19	sums: starts at 1	refused (exit 1)	loop-k-init	7859 blocks differ, 125744 bounds broken
+m20	sums: last group dropped	refused (exit 1)	sums-returns	6697 blocks differ, 6697 bounds broken
+m21	tiny test: <= to <	refused (exit 1)	scaling, quantize_block-returns-then-abs-from_bits	343 blocks differ, 0 bounds broken
+m22	tiny test: only zeros, as upstream	refused (exit 1)	returns-then-abs-le0, scaling, quantize_block-returns-then-abs-from_bits	1359 blocks differ, 0 bounds broken
+m23	tiny test: one float too many	refused (exit 1)	scaling, quantize_block-returns-then-abs-from_bits	187 blocks differ, 48059 bounds broken
+m24	zeros: d = 1	refused (exit 1)	quantize_block-returns-then-abs-from_bits	2103 blocks differ, 0 bounds broken
+m25	always returns zeros	refused (exit 1)	returns-then-abs-ge0, scaling, quantize_block-returns-then-abs-from_bits	7859 blocks differ, 1808424 bounds broken
+m26	row: first block skipped	refused (exit 1)	loop-i-init	3999 blocks differ, 861512 bounds broken
+m27	row: always the first floats	refused (exit 1)	quantize_row-loop-i-preserved, quantize_row-quantize_block-y-requires-clause-finite	5709 blocks differ, 997170 bounds broken
+m28	row: last block dropped	refused (exit 1)	quantize_row-returns-clause-blocks	3999 blocks differ, 857700 bounds broken
+m29	v * iscale (equivalent)	refused (exit 1)	parts	0 blocks differ, 0 bounds broken
+m30	sums from the end (equivalent)	refused (exit 1)	sums-loop-k-preserved	0 blocks differ, 0 bounds broken

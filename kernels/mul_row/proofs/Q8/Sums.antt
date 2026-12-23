@@ -1,0 +1,49 @@
+-- Copied by copy-parts.sh from kernels/quantize_q8_k/proofs/Sums.antt. Don't edit it here.
+-- Sums of integers over a growing prefix.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.mul_row.specs.Quantize use At, sum
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ, ◌+ℤ◌
+from native.List use drop, get_elem?, take
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub zero-add_ℤ : (a : ℤ) → pos 0 +ℤ a ≡ a
+zero-add_ℤ (pos _) = grind
+zero-add_ℤ (negsuc _) = grind
+
+pub add-zero_ℤ : (a : ℤ) → a +ℤ pos 0 ≡ a
+add-zero_ℤ (pos _) = grind
+add-zero_ℤ (negsuc _) = grind
+
+pub add_assoc_ℤ : (a b c : ℤ) → a +ℤ (b +ℤ c) ≡ a +ℤ b +ℤ c
+add_assoc_ℤ (pos _) (pos _) (pos _) = grind
+add_assoc_ℤ (pos _) (pos _) (negsuc _) = grind
+add_assoc_ℤ (pos _) (negsuc _) (pos _) = grind
+add_assoc_ℤ (pos _) (negsuc _) (negsuc _) = grind
+add_assoc_ℤ (negsuc _) (pos _) (pos _) = grind
+add_assoc_ℤ (negsuc _) (pos _) (negsuc _) = grind
+add_assoc_ℤ (negsuc _) (negsuc _) (pos _) = grind
+add_assoc_ℤ (negsuc _) (negsuc _) (negsuc _) = grind
+
+pub sum-next : (l : List ℤ) (k : ℕ) (q : ℤ) → At l k q → sum (take (suc k) l) ≡ sum (take k l) +ℤ q
+sum-next [] _ _ is = absurd (grind_qf only is)
+sum-next (x ∷ l) zero q is =
+    let same : x ≡ q = grind_qf only is in
+    add-zero_ℤ x ∙ same ∙ sym (zero-add_ℤ q)
+sum-next (x ∷ l) (suc k) q is =
+    ap (λ s. x +ℤ s) (sum-next l k q is) ∙ add_assoc_ℤ x (sum (take k l)) q
+
+pub at_drop : (l : List ℤ) (n k : ℕ) → get_elem? (drop n l) k ≡ get_elem? l (n + k)
+at_drop [] zero _ = refl
+at_drop [] (suc _) _ = refl
+at_drop (x ∷ l) zero k = ap (get_elem? (x ∷ l)) {x = k} {y = 0 + k} omega
+at_drop (x ∷ l) (suc n) k = at_drop l n k ∙ ap (get_elem? (x ∷ l)) {x = suc (n + k)} {y = suc n + k} omega
+
+pub fits_next : (a q : ℤ) (k : ℕ)
+    → magnitude a ≤ 128 * k
+    → magnitude q ≤ 128
+    → magnitude (a +ℤ q) ≤ 128 * suc k
+fits_next (pos x) (pos y) k a b = grind
+fits_next (pos x) (negsuc y) k a b = grind
+fits_next (negsuc x) (pos y) k a b = grind
+fits_next (negsuc x) (negsuc y) k a b = grind

@@ -1,0 +1,128 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Half
+pub mod HalfGoal
+pub mod Products
+pub mod Element
+pub mod Loops
+pub mod Pinned
+pub mod Checks
+
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.dequantize_q6_k.crate.needs use
+    dequantize_row_q6_k-loop-l-preserved-goal, dequantize_row_q6_k-returns-clause-exact-goal,
+    load_half-returns-goal, quant-returns-clause-small-goal, quant-returns-goal, signed_byte-returns-goal,
+    dequantize_row_q6_k-not_nan_mul-y-2-goal, dequantize_row_q6_k-not_nan_mul-y-goal,
+    main-dequantize_row_q6_k-requires-clause-finite-goal
+from Rattle.dequantize_q6_k.crate.proofs.Element use high_half, is_get_or, low_half, minus_nat, quant_is, shifted, turn
+from Rattle.dequantize_q6_k.crate.proofs.Checks use same_bytes
+from Rattle.dequantize_q6_k.crate.proofs.Loops use filled_end, filled_next
+from Rattle.dequantize_q6_k.specs use Each, IsExactly, rational, signed_byte
+from RattleIeee.Float use Float, is_nan
+from RattleTriples.Tests use T
+from RattleIntegers.Integer use pos
+from native.Bool use ltb
+from std.Bool use false, not, true
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.dequantize_q6_k.crate.proofs.HalfGoal use f16_to_f32-returns-clause-finite
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub load_half-returns {𝓁} : load_half-returns-goal {𝓁}
+load_half-returns known =
+    let x = known.args.x.now in
+    omega only (is_get_or x _ _ known.element-x.is, is_get_or x _ _ known.element-x-2.is)
+
+pub signed_byte-returns {𝓁} : signed_byte-returns-goal {𝓁}
+signed_byte-returns known =
+    let v = known.args.v in
+    elim known.if-v-lt128.branch [
+      | inl way ↦
+          let test : ltb v 128 ≡ true = grind_qf only way.if-v-lt128.is in ap rational way.value-is ∙ rw test refl
+      | inr way ↦
+          let test : ltb v 128 ≡ false = grind_qf only way.if-v-lt128.is in
+          ap rational way.value-is ∙ rw test (minus_nat v 256)
+    ]
+
+pub quant-returns {𝓁} : quant-returns-goal {𝓁}
+quant-returns known =
+    let x = known.args.x.now in
+    (quant_is x known.args.at known.args.j known.args.l known.requires.few known.requires.short
+      known.element-x.value known.element-x-2.value known.if-j-lt2.low known.match-j.high
+      (is_get_or x _ _ known.element-x.is) (is_get_or x _ _ known.element-x-2.is) known.ranges-lows.lows
+      (elim known.if-j-lt2.branch [
+        | inl way ↦ low_half known.element-x.value _ _ way.if-j-lt2.is (way.low-is ∙ way.low.is)
+        | inr way ↦ high_half known.element-x.value _ _ way.if-j-lt2.is (way.low-is ∙ way.low.is)
+      ])
+      (let w = known.element-x-2.value in
+        elim known.match-j.branch [
+          | inl way ↦ shifted w _ _ 0 way.in_0.is (way.high-is ∙ way.high.is ∙ ap (λ n. bit_and n 3) omega)
+          | inr (inl way) ↦ shifted w _ _ 1 way.in_1.is (way.high-is ∙ way.high.is)
+          | inr (inr (inl way)) ↦ shifted w _ _ 2 way.in_2.is (way.high-is ∙ way.high.is)
+          | inr (inr (inr way)) ↦ shifted w _ _ 3 (grind (way.in_default.is)) (way.high-is ∙ way.high.is)
+        ])).0
+
+pub quant-returns-clause-small {𝓁} : quant-returns-clause-small-goal {𝓁}
+quant-returns-clause-small known =
+    let x = known.args.x.now in
+    (quant_is x known.args.at known.args.j known.args.l known.requires.few known.requires.short
+      known.element-x.value known.element-x-2.value known.if-j-lt2.low known.match-j.high
+      (is_get_or x _ _ known.element-x.is) (is_get_or x _ _ known.element-x-2.is) known.ranges-lows.lows
+      (elim known.if-j-lt2.branch [
+        | inl way ↦ low_half known.element-x.value _ _ way.if-j-lt2.is (way.low-is ∙ way.low.is)
+        | inr way ↦ high_half known.element-x.value _ _ way.if-j-lt2.is (way.low-is ∙ way.low.is)
+      ])
+      (let w = known.element-x-2.value in
+        elim known.match-j.branch [
+          | inl way ↦ shifted w _ _ 0 way.in_0.is (way.high-is ∙ way.high.is ∙ ap (λ n. bit_and n 3) omega)
+          | inr (inl way) ↦ shifted w _ _ 1 way.in_1.is (way.high-is ∙ way.high.is)
+          | inr (inr (inl way)) ↦ shifted w _ _ 2 way.in_2.is (way.high-is ∙ way.high.is)
+          | inr (inr (inr way)) ↦ shifted w _ _ 3 (grind (way.in_default.is)) (way.high-is ∙ way.high.is)
+        ])).1
+
+number : {x : Float} → is_nan x ≡ false → T (not (is_nan x))
+number is = subst (λ b. T (not b)) (sym is) tt
+
+pub dequantize_row_q6_k-not_nan_mul-y {𝓁} : dequantize_row_q6_k-not_nan_mul-y-goal {𝓁}
+dequantize_row_q6_k-not_nan_mul-y known =
+    let x = known.args.x.now in
+    number (turn x known.loop-b.b known.loop-j.j known.loop-l.l known.at.result known.load_half.result
+        known.element-x.value known.quant.result known.signed_byte-sc.result known.q.result known.f16_to_f32-d.result
+        known.loop-j-test.is known.loop-l-test.is
+        (known.requires.finite known.loop-b.b (omega only (known.loop-b-test.is, known.nb.is, known.len.ensures.value, known.requires.blocks)))
+        known.at.is known.load_half.ensures.value (is_get_or x _ _ known.element-x.is)
+        known.signed_byte-sc.ensures.value known.signed_byte-sc.ensures.small
+        known.quant.ensures.value known.quant.ensures.small known.q.is known.f16_to_f32-d.ensures.finite).first
+
+pub dequantize_row_q6_k-not_nan_mul-y-2 {𝓁} : dequantize_row_q6_k-not_nan_mul-y-2-goal {𝓁}
+dequantize_row_q6_k-not_nan_mul-y-2 known =
+    let x = known.args.x.now in
+    number (turn x known.loop-b.b known.loop-j.j known.loop-l.l known.at.result known.load_half.result
+        known.element-x.value known.quant.result known.signed_byte-sc.result known.q.result known.f16_to_f32-d.result
+        known.loop-j-test.is known.loop-l-test.is
+        (known.requires.finite known.loop-b.b (omega only (known.loop-b-test.is, known.nb.is, known.len.ensures.value, known.requires.blocks)))
+        known.at.is known.load_half.ensures.value (is_get_or x _ _ known.element-x.is)
+        known.signed_byte-sc.ensures.value known.signed_byte-sc.ensures.small
+        known.quant.ensures.value known.quant.ensures.small known.q.is known.f16_to_f32-d.ensures.finite).second
+
+pub dequantize_row_q6_k-loop-l-preserved {𝓁} : dequantize_row_q6_k-loop-l-preserved-goal {𝓁}
+dequantize_row_q6_k-loop-l-preserved known =
+    let x = known.args.x.now in
+    let (_, before) = known.loop-l.invariant in
+    (omega only (known.l.is, known.loop-l-test.is),
+      filled_next before (omega only known.l.is) (turn x known.loop-b.b known.loop-j.j known.loop-l.l known.at.result known.load_half.result
+        known.element-x.value known.quant.result known.signed_byte-sc.result known.q.result known.f16_to_f32-d.result
+        known.loop-j-test.is known.loop-l-test.is
+        (known.requires.finite known.loop-b.b (omega only (known.loop-b-test.is, known.nb.is, known.len.ensures.value, known.requires.blocks)))
+        known.at.is known.load_half.ensures.value (is_get_or x _ _ known.element-x.is)
+        known.signed_byte-sc.ensures.value known.signed_byte-sc.ensures.small
+        known.quant.ensures.value known.quant.ensures.small known.q.is known.f16_to_f32-d.ensures.finite).exactly)
+
+pub dequantize_row_q6_k-returns-clause-exact {𝓁} : dequantize_row_q6_k-returns-clause-exact-goal {𝓁}
+dequantize_row_q6_k-returns-clause-exact known =
+    subst (Each IsExactly known.args.x.now) (sym known.end-y)
+      (filled_end known.loop-b.invariant.1 (omega only (known.requires.whole, known.nb.is, known.len.ensures.value, known.loop-b-test.is)))
+
+pub main-dequantize_row_q6_k-requires-clause-finite {𝓁} : main-dequantize_row_q6_k-requires-clause-finite-goal {𝓁}
+main-dequantize_row_q6_k-requires-clause-finite known = same_bytes 420 165 omega

@@ -1,0 +1,76 @@
+-- The loop that finds the largest element, and tests of floats as facts about their values.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.quantize_q8_k.crate.proofs.Loops use extend
+from Rattle.quantize_q8_k.crate.proofs.Math use of_eq
+from Rattle.quantize_q8_k.specs use At, IsSomeFirst, IsZero
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, with_sign
+from RattleFloats.Proofs.FloatOps use abs_val, le_iff, lt_iff
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite, val
+from native.List use length
+from reals.Rational.Rat use abs, ℚ, ◌<◌ as ◌<ℚ◌, ◌≤◌ as ◌≤ℚ◌
+from reals.Rational.RatLaws use stable, ≤_trans
+from std.Bool use Bool, false, not, true
+from std.List use List
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use subst, sym, ◌≡◌
+
+holds : {b : Bool} → b ≡ true → T b
+holds e = subst T (sym e) tt
+
+fails : {b : Bool} → b ≡ false → ¬ T b
+fails e t = subst T e t
+
+module_size : (x y : Float) → IsFinite x → IsFinite y
+    → (T (F.lt (with_sign false x) (with_sign false y)) ↔ (abs (val x) <ℚ abs (val y)))
+      × (T (F.le (with_sign false x) y) ↔ (abs (val x) ≤ℚ val y))
+module_size x y X Y =
+    let (fx, ex) = abs_val x X in
+    let (fy, ey) = abs_val y Y in
+    (subst (λ (z : ℚ × ℚ). T (F.lt (with_sign false x) (with_sign false y)) ↔ (z.0 <ℚ z.1))
+        {x = (val (with_sign false x), val (with_sign false y))} {y = (abs (val x), abs (val y))}
+        (λ i. (ex i, ey i)) (lt_iff _ _ fx fy),
+      subst (λ z. T (F.le (with_sign false x) y) ↔ (z ≤ℚ val y)) ex (le_iff _ _ fx Y))
+
+pub is_larger : (x y : Float) → IsFinite x → IsFinite y
+    → F.lt (with_sign false x) (with_sign false y) ≡ true → abs (val x) <ℚ abs (val y)
+is_larger x y X Y e = (module_size x y X Y).0.0 (holds e)
+
+pub not_larger : (x y : Float) → IsFinite x → IsFinite y
+    → F.lt (with_sign false x) (with_sign false y) ≡ false → abs (val y) ≤ℚ abs (val x)
+not_larger x y X Y e = stable _ _ λ n. fails e ((module_size x y X Y).0.1 n)
+
+pub at_most : (x y : Float) → IsFinite x → IsFinite y
+    → F.le (with_sign false x) y ≡ true → abs (val x) ≤ℚ val y
+at_most x y X Y e = (module_size x y X Y).1.0 (holds e)
+
+pub is_above : (x y : Float) → IsFinite x → IsFinite y
+    → F.le (with_sign false x) y ≡ false → val y <ℚ abs (val x)
+is_above x y X Y e h = fails e ((module_size x y X Y).1.1 h)
+
+abbrev pub Peak : List Float → ℕ → Float → Type 0
+Peak x i m =
+    i ≤ length x × IsFinite m
+      × ((j : ℕ) (v : Float) → j < i → At x j v → abs (val v) ≤ℚ abs (val m))
+      × (IsZero m ⊎ IsSomeFirst x m)
+
+pub peak_next : (x : List Float) (i : ℕ) (m v w : Float)
+    → Peak x i m → At x i v → IsFinite v
+    → ((F.lt (with_sign false m) (with_sign false v) ≡ true) × (w ≡ v))
+      ⊎ ((F.lt (with_sign false m) (with_sign false v) ≡ false) × (w ≡ m))
+    → Peak x (i + 1) w
+peak_next x i m v w (_, M, old, found) at V (inl (test, same)) =
+    let more = is_larger m v M V test in
+    subst (Peak x (i + 1)) (sym same)
+      (omega only (at_bound x i at), V,
+        extend (λ _ z. abs (val z) ≤ℚ abs (val v)) x i v
+          (λ j z l a. lin (old j z l a & more) (reify atom) unfold follows in tt) at
+          (of_eq std.Path.refl),
+        inr (i, (at, λ j z l a. lin (old j z l a & more) (reify atom) unfold follows in tt)))
+peak_next x i m v w (_, M, old, found) at V (inr (test, same)) =
+    subst (Peak x (i + 1)) (sym same)
+      (omega only (at_bound x i at), M,
+        extend (λ _ z. abs (val z) ≤ℚ abs (val m)) x i v old at (not_larger m v M V test), found)

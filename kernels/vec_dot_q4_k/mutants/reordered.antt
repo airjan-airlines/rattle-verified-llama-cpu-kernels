@@ -1,0 +1,23 @@
+-- For the mutant `sum_order`, to stand at the end of proofs/Rows.antt: `sums + sumf` meets the contract too.
+  pub reordered : (s t : Float) (i : ℕ) → length xs ≡ length ys → N.◌≤◌ (length xs) limit → Each IsActivations ys
+      → N.◌≤◌ i (length xs) → N.◌≤◌ (length xs) i → Quants i s → Mins i t → IsDot xs ys (add binary32 s t)
+  reordered s t i same few fine low high q m =
+      let all : i ≡ length xs = omega in
+      let tx : take i xs ≡ xs = ap (λ (k : ℕ). take k xs) all ∙ take-length xs in
+      let ty : take i ys ≡ ys = ap (λ (k : ℕ). take k ys) (all ∙ same) ∙ take-length ys in
+      let q' : State (length xs) (length xs) (row quants_part xs ys) (row (λ x y. abs (quants_part x y)) xs ys) s =
+        subst (λ (z : ℕ × List BlockQ4K × List BlockQ8K). State (length xs) z.0 (row quants_part z.1 z.2) (row (λ x y. abs (quants_part x y)) z.1 z.2) s)
+          {x = (i, take i xs, take i ys)} {y = (length xs, xs, ys)} (λ j. (all j, tx j, ty j)) q in
+      let m' : State (length xs) (length xs) (neg (row mins_part xs ys)) (row (λ x y. abs (mins_part x y)) xs ys) t =
+        subst (λ (z : ℕ × List BlockQ4K × List BlockQ8K). State (length xs) z.0 (neg (row mins_part z.1 z.2)) (row (λ x y. abs (mins_part x y)) z.1 z.2) t)
+          {x = (i, take i xs, take i ys)} {y = (length xs, xs, ys)} (λ j. (all j, tx j, ty j)) m in
+      let raw = finished (length xs) _ _ _ _ s t few q' m' in
+      let it = subst (λ a. IsNear (gamma (length xs N.+ 4) * a + tiny (length xs)) (row quants_part xs ys + neg (row mins_part xs ys)) (add binary32 s t))
+        (comm _ _) (subst (λ e. IsNear (gamma (length xs N.+ 4) * (row (λ x y. abs (mins_part x y)) xs ys + row (λ x y. abs (quants_part x y)) xs ys) + tiny (length xs)) e (add binary32 s t)) (comm _ _) raw) in
+      subst (λ e. IsNear (gamma (length xs N.+ 4) * size xs ys + tiny (length xs)) e (add binary32 s t))
+        (sym (dot_split xs ys (λ j y e. (fine j y e).1)))
+        (subst (λ a. IsNear (gamma (length xs N.+ 4) * a + tiny (length xs)) (row quants_part xs ys + neg (row mins_part xs ys)) (add binary32 s t))
+          (sym (size_split xs ys)) it)
+    where
+      comm : (a b : ℚ) → a + b ≡ b + a
+      comm a b = ring (reify atom) unfold alike in tt

@@ -1,0 +1,64 @@
+-- Copied by copy-parts.sh from kernels/quantize_q8_k/proofs/Loops.antt. Don't edit it here.
+-- One more element of a list, for the loops' invariants.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set, at_set_other, at_set_same
+from Rattle.mul_row.specs.Quantize use At
+from native.List use drop, length, set, take
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+split_next : (j i : ℕ) → j < i + 1 → (j < i) ⊎ (j ≡ i)
+split_next j i h = omega
+
+pub some_inj : {A : Type 0} {a b : A} → some a ≡ some b → a ≡ b
+some_inj e = cc
+
+-- What holds of the first i elements and of element i holds of the first i + 1.
+pub extend : {A : Type 0} (P : ℕ → A → Type 0) (x : List A) (i : ℕ) (w : A)
+    → ((j : ℕ) (v : A) → j < i → At x j v → P j v)
+    → At x i w → P i w
+    → (j : ℕ) (v : A) → j < i + 1 → At x j v → P j v
+extend P x i w old is new j v h at = elim (split_next j i h) [
+  | inl less ↦ old j v less at
+  | inr same ↦
+      let e : w ≡ v = some_inj (sym is ∙ subst (λ k. At x k v) same at) in
+      subst (λ k. P k v) (sym same) (subst (P i) e new)
+]
+
+-- The same where element i is written.
+pub write : {A : Type 0} (P : ℕ → A → Type 0) (x : List A) (i : ℕ) (w : A)
+    → ((j : ℕ) (v : A) → j < i → At x j v → P j v)
+    → P i w
+    → (j : ℕ) (v : A) → j < i + 1 → At (set x i w) j v → P j v
+write P x i w old new j v h at = elim (at_set x i j w at) [
+  | inl (same, e) ↦ subst (λ k. P k v) (sym same) (subst (P i) (sym e) new)
+  | inr (other, there) ↦ elim (split_next j i h) [
+      | inl less ↦ old j v less there
+      | inr same ↦ absurd (other same)
+    ]
+]
+
+-- The first j elements are f's, and then element j is written with f j.
+pub write_next : {A : Type 0} (f : ℕ → A) (x : List A) (j : ℕ) (w : A)
+    → ((i : ℕ) → i < j → At x i (f i)) → j < length x → w ≡ f j
+    → (i : ℕ) → i < j + 1 → At (set x j w) i (f i)
+write_next f x j w old inside new i h = elim (split_next i j h) [
+  | inl less ↦ at_set_other x j i w (λ e. omega) ∙ old i less
+  | inr same ↦
+      subst (λ k. At (set x j w) k (f k)) (sym same) (at_set_same x j w inside ∙ ap some new)
+]
+
+-- An element of a part is one of the whole.
+pub of_take : {A : Type 0} (n : ℕ) (x : List A) (i : ℕ) (v : A) → At (take n x) i v → At x i v
+of_take zero [] i v at = at
+of_take zero (a ∷ x) i v at = absurd (grind_qf only at)
+of_take (suc n) [] i v at = at
+of_take (suc n) (a ∷ x) zero v at = at
+of_take (suc n) (a ∷ x) (suc i) v at = of_take n x i v at
+
+pub of_drop : {A : Type 0} (n : ℕ) (x : List A) (i : ℕ) (v : A) → At (drop n x) i v → At x (n + i) v
+of_drop zero x i v at = subst (λ k. At x k v) {x = i} {y = 0 + i} omega at
+of_drop (suc n) [] i v at = absurd (grind_qf only at)
+of_drop (suc n) (a ∷ x) i v at = subst (λ k. At (a ∷ x) k v) {x = suc (n + i)} {y = suc n + i} omega (of_drop n x i v at)

@@ -1,0 +1,88 @@
+-- What each element of the output is. All of these are about single floats, but for `Zipped` and `Mapped`.
+from Prim.Native.Nat use ℕ, ◌^◌
+from RattleFloats.Value use HasVal, IsFinite, fl, val
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary32, canonicalize, inf, is_nan, is_sign_negative
+from RattleSep.Proofs.Ieee.Class use is_infinite, is_zero
+from native.List use get_elem?, length
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, beq, false, not, true, ◌&&◌, ◌||◌
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ---- Lists
+
+-- All three have one length, and P holds at each index.
+abbrev pub Zipped : (Float → Float → Float → Type 0) → (xs ys zs : List Float) → Type 0
+Zipped P xs ys zs =
+    (length zs ≡ length xs) × (length zs ≡ length ys)
+    × ((i : ℕ) (x y z : Float)
+        → get_elem? xs i ≡ some x → get_elem? ys i ≡ some y → get_elem? zs i ≡ some z → P x y z)
+
+abbrev pub Mapped : (Float → Float → Type 0) → (before after : List Float) → Type 0
+Mapped P before after =
+    (length after ≡ length before)
+    × ((i : ℕ) (x z : Float) → get_elem? before i ≡ some x → get_elem? after i ≡ some z → P x z)
+
+abbrev pub ScaledBy : Float → (Float → Float → Float → Type 0) → Float → Float → Type 0
+ScaledBy v P x z = P x v z
+
+-- ---- The operation of IEEE 754, for all inputs. If it gives a NaN, z is some NaN.
+
+abbrev pub IsSum : (x y z : Float) → Type 0
+IsSum x y z = canonicalize z ≡ add binary32 x y
+
+abbrev pub IsProduct : (x y z : Float) → Type 0
+IsProduct x y z = canonicalize z ≡ mul binary32 x y
+
+-- ---- The same on real numbers
+
+-- `fl` rounds to the nearest number of 24 bits, with no largest one, and to even at a tie.
+-- Where that is 2^128 or more in size, which no finite f32 is, the result is the infinity on that side.
+abbrev pub limit : ℚ
+limit = nat (2 ^ 128)
+
+abbrev pub Rounds : ℚ → Float → Type 0
+Rounds q z =
+    ((neg limit < fl binary32 q) × (fl binary32 q < limit) × HasVal z (fl binary32 q))
+    ⊎ (((limit ≤ fl binary32 q) × (z ≡ inf false))
+      ⊎ ((fl binary32 q ≤ neg limit) × (z ≡ inf true)))
+
+abbrev pub SumRounds : (x y z : Float) → Type 0
+SumRounds x y z = IsFinite x → IsFinite y → Rounds (val x + val y) z
+
+abbrev pub ProductRounds : (x y z : Float) → Type 0
+ProductRounds x y z = IsFinite x → IsFinite y → Rounds (val x * val y) z
+
+-- ---- Signs, which `val` doesn't see in a zero
+
+-- The sign of the real sum, also where it rounds to 0. A sum of 0 is -0 only from two negative operands.
+abbrev pub SumSign : (x y z : Float) → Type 0
+SumSign x y z =
+    IsFinite x → IsFinite y
+    → (𝟘 < val x + val y → is_sign_negative z ≡ false)
+      × (val x + val y < 𝟘 → is_sign_negative z ≡ true)
+      × (val x + val y ≡ 𝟘 → is_sign_negative z ≡ (is_sign_negative x && is_sign_negative y))
+
+abbrev pub differ : Bool → Bool → Bool
+differ s t = not (beq s t)
+
+abbrev pub ProductSign : (x y z : Float) → Type 0
+ProductSign x y z =
+    is_nan z ≡ false → is_sign_negative z ≡ differ (is_sign_negative x) (is_sign_negative y)
+
+-- ---- NaN and infinite operands
+
+abbrev pub SumSpecial : (x y z : Float) → Type 0
+SumSpecial x y z =
+    (is_nan z ≡ (is_nan x || is_nan y
+      || is_infinite x && is_infinite y && differ (is_sign_negative x) (is_sign_negative y)))
+    × ((s : Bool) → is_nan z ≡ false → (x ≡ inf s) ⊎ (y ≡ inf s) → z ≡ inf s)
+
+abbrev pub ProductSpecial : (x y z : Float) → Type 0
+ProductSpecial x y z =
+    (is_nan z ≡ (is_nan x || is_nan y || is_infinite x && is_zero y || is_zero x && is_infinite y))
+    × (is_nan z ≡ false → (is_infinite x || is_infinite y) ≡ true
+      → z ≡ inf (differ (is_sign_negative x) (is_sign_negative y)))

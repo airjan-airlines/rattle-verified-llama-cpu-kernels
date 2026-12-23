@@ -1,0 +1,27 @@
+#![targets("x86_64-linux")]
+
+/// llama.cpp's `GGML_FP16_TO_FP32`.
+#[total]
+pub fn f16_to_f32(h: u16) -> f32
+    ensures finite { h / 1024 % 32 < 31 → specs.Decodes h result }
+    ensures infinite { h % 32768 ≡ 31744 → specs.IsInfinity h result }
+    ensures nan { 31744 < h % 32768 → specs.IsNan result }
+{
+    let bits = h as u32;
+    let sign = bits / 32768 * 2147483648;
+    let exponent = bits / 1024 % 32;
+    let fraction = bits % 1024;
+    if exponent == 31 {
+        f32::from_bits(sign + 2139095040 + fraction * 8192)
+    } else if exponent != 0 {
+        f32::from_bits(sign + (exponent + 112) * 8388608 + fraction * 8192)
+    } else {
+        // The factor is 2^-24 or -2^-24, and a fraction below 1024 times that is exact.
+        fraction as f32 * f32::from_bits(sign + 864026624)
+    }
+}
+
+#[total]
+fn main() {
+    let _one = f16_to_f32(15360);
+}

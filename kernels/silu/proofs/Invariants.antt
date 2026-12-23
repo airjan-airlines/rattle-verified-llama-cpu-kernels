@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.silu.crate.given use vec_silu-given, vec_swiglu-given
+from Rattle.silu.crate.proofs.Filling use Filled
+from Rattle.silu.specs use Gated, Silu
+from RattleIeee.Float use Float
+from native.List use get_elem?, length
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub vec_silu {𝓁} : vec_silu-given {𝓁, _}
+vec_silu = record {
+  loop-i = λ now.
+      (now.i ≤ length now.x.now)
+      × (length now.y.old ≡ length now.x.now)
+      × Filled (λ j y. (x : Float) → get_elem? now.x.now j ≡ some x → Silu x y) now.i now.y.old;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub vec_swiglu {𝓁} : vec_swiglu-given {𝓁, _}
+vec_swiglu = record {
+  loop-i = λ now.
+      (now.i ≤ length now.x.now)
+      × (length now.y.old ≡ length now.x.now)
+      × (length now.g.now ≡ length now.x.now)
+      × Filled
+          (λ j y. (x g : Float)
+            → get_elem? now.x.now j ≡ some x
+            → get_elem? now.g.now j ≡ some g
+            → Gated x g y)
+          now.i now.y.old;
+  loop-i-measure = λ now. length now.x - now.i;
+}

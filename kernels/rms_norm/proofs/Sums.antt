@@ -1,0 +1,182 @@
+-- The error of a sum of squares, of its mean, and of mean + eps, all over the rationals.
+--
+-- `Off e a b` says that a and b are at most e apart. u is the unit of f64, 2^-53.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use Prim.Native.Nat as N
+from RattleFloats.Ieee use Float, Format, binary64
+from RattleFloats.Proofs.Rounding use fl_error, nat-mul-//
+from RattleFloats.Proofs.Fractions use //_same
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use fl, underflow_error, unit_error, val
+from Rattle.rms_norm.specs use squares
+use native.Nat as NatL
+from native.List use get_elem?, length, take
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, nat-add, nat_mono, ℚ_algebra
+from reals.Solver.Order use abs_nonneg, abs_of_nonneg, mul_cancel
+from reals.Solver.Linear use square_nonneg
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Off : ℚ → ℚ → ℚ → Type 0
+Off e a b = (a ≤ b + e) × (b ≤ a + e)
+
+pub fl_off : (f : Format) (q : ℚ) → 𝟘 ≤ q → Off (unit_error f * q + underflow_error f) (fl f q) q
+fl_off f q h =
+    subst (λ a. Off (unit_error f * a + underflow_error f) (fl f q) q) (abs_of_nonneg ℚ_algebra q h)
+      (fl_error f q)
+
+-- ---- The spec's sum
+
+pub squares_nonneg : (xs : List Float) → 𝟘 ≤ squares xs
+squares_nonneg [] = //_nonneg 0 1
+squares_nonneg (x ∷ xs) =
+    lin (square_nonneg ℚ_algebra (val x) & squares_nonneg xs) (reify atom) unfold follows in tt
+
+squares_suc : (xs : List Float) (i : ℕ) (x : Float)
+    → get_elem? xs i ≡ some x
+    → squares (take (suc i) xs) ≡ squares (take i xs) + val x * val x
+squares_suc [] _ _ never = absurd (cc only never)
+squares_suc (y ∷ xs) zero x at =
+    let same : y ≡ x = cc only at in
+    subst (λ z. val y * val y + 𝟘 ≡ 𝟘 + val z * val z) same (ring (reify atom) unfold alike in tt)
+squares_suc (y ∷ xs) (suc i) x at = lin (squares_suc xs i x at) (reify atom) unfold follows in tt
+
+pub squares_next : (xs : List Float) (i : ℕ) (x : Float)
+    → get_elem? xs i ≡ some x
+    → squares (take (N.◌+◌ i 1) xs) ≡ squares (take i xs) + val x * val x
+squares_next xs i x at =
+    let next : N.◌+◌ i 1 ≡ suc i = omega in
+    ap (λ (n : ℕ). squares (take n xs)) next ∙ squares_suc xs i x at
+
+-- Each square is at most the sum.
+pub square_in : (xs : List Float) (i : ℕ) (x : Float)
+    → get_elem? xs i ≡ some x
+    → val x * val x ≤ squares xs
+square_in [] _ _ never = absurd (cc only never)
+square_in (y ∷ xs) zero x at =
+    let same : y ≡ x = cc only at in
+    subst (λ z. val z * val z ≤ val y * val y + squares xs) same
+      (lin (squares_nonneg xs) (reify atom) unfold follows in tt)
+square_in (y ∷ xs) (suc i) x at =
+    lin (square_nonneg ℚ_algebra (val y) & square_in xs i x at) (reify atom) unfold follows in tt
+
+-- ---- One step of the loop
+
+-- t stands for the exact square p: computed in f64 or in f32, it is off by a part α and by β.
+-- After k steps the sum s is off its exact value S by a part k (2^-53 + 2^-76) + α, and by 2 k β.
+abbrev pub w : ℚ
+w = 1 // (2 ^ 53) + 1 // (2 ^ 76)
+
+abbrev pub Summed : (α β k s S : ℚ) → Type 0
+Summed α β k s S = Off ((k * w + α) * S + k * (nat 2 * β)) s S
+
+pub sum_step : (α β k s S t p z : ℚ)
+    → 𝟘 ≤ α
+    → α ≤ 1 // (2 ^ 24)
+    → 1 // (2 ^ 1000) ≤ β
+    → 𝟘 ≤ k
+    → k ≤ nat (2 ^ 20)
+    → 𝟘 ≤ S
+    → 𝟘 ≤ p
+    → Summed α β k s S
+    → Off (α * p + β) t p
+    → Off (1 // (2 ^ 53) * (s + t) + 1 // (2 ^ 1075)) z (s + t)
+    → Summed α β (k + 𝟙) z (S + p)
+sum_step α β k s S t p z A A' B K K' S0 P0 h j r =
+    let T = small α β k s S t p A A' B K K' S0 P0 h j in
+    (up α β k s S t p z T h j r A S0 P0 K, down α β k s S t p z T h j r A S0 P0 K)
+  where
+    -- what the rounding adds
+    small : (α β k s S t p : ℚ)
+        → 𝟘 ≤ α
+        → α ≤ 1 // (2 ^ 24)
+        → 1 // (2 ^ 1000) ≤ β
+        → 𝟘 ≤ k
+        → k ≤ nat (2 ^ 20)
+        → 𝟘 ≤ S
+        → 𝟘 ≤ p
+        → Summed α β k s S
+        → Off (α * p + β) t p
+        → 1 // (2 ^ 53) * (s + t) + 1 // (2 ^ 1075) ≤ w * (S + p) + β
+    small α β k s S t p A A' B K K' S0 P0 h j =
+        let B0 : 𝟘 ≤ β = lin B (reify atom) unfold follows in tt in
+        lin (h.0 & j.0 & A' ✕ S0 & A' ✕ P0 & K' ✕ S0 & K' ✕ B0 & S0 & P0 & B) (reify atom) unfold follows in tt
+
+    up : (α β k s S t p z : ℚ)
+        → 1 // (2 ^ 53) * (s + t) + 1 // (2 ^ 1075) ≤ w * (S + p) + β
+        → Summed α β k s S
+        → Off (α * p + β) t p
+        → Off (1 // (2 ^ 53) * (s + t) + 1 // (2 ^ 1075)) z (s + t)
+        → 𝟘 ≤ α → 𝟘 ≤ S → 𝟘 ≤ p → 𝟘 ≤ k
+        → z ≤ S + p + (((k + 𝟙) * w + α) * (S + p) + (k + 𝟙) * (nat 2 * β))
+    up α β k s S t p z T h j r A S0 P0 K = lin (T & h.0 & h.1 & j.0 & j.1 & r.0 & r.1 & A ✕ S0 & A ✕ P0 & K ✕ P0) (reify atom) unfold follows in tt
+
+    down : (α β k s S t p z : ℚ)
+        → 1 // (2 ^ 53) * (s + t) + 1 // (2 ^ 1075) ≤ w * (S + p) + β
+        → Summed α β k s S
+        → Off (α * p + β) t p
+        → Off (1 // (2 ^ 53) * (s + t) + 1 // (2 ^ 1075)) z (s + t)
+        → 𝟘 ≤ α → 𝟘 ≤ S → 𝟘 ≤ p → 𝟘 ≤ k
+        → S + p ≤ z + (((k + 𝟙) * w + α) * (S + p) + (k + 𝟙) * (nat 2 * β))
+    down α β k s S t p z T h j r A S0 P0 K = lin (T & h.0 & h.1 & j.0 & j.1 & r.0 & r.1 & A ✕ S0 & A ✕ P0 & K ✕ P0) (reify atom) unfold follows in tt
+
+-- Nothing has been added yet.
+pub sum_start : (α β : ℚ) → Summed α β 𝟘 𝟘 𝟘
+sum_start α β = (zero_off _ (zero_is α β), zero_off _ (zero_is α β))
+  where
+    zero_is : (α β : ℚ) → (𝟘 * w + α) * 𝟘 + 𝟘 * (nat 2 * β) ≡ 𝟘
+    zero_is α β = ring (reify atom) unfold alike in tt
+
+    zero_off : (e : ℚ) → e ≡ 𝟘 → 𝟘 ≤ 𝟘 + e
+    zero_off e h = lin h (reify atom) unfold follows in tt
+
+-- ---- Later steps
+
+-- The mean of the sum, where M = S / n and m = s / n exactly
+pub mean_off : (α β n s S m M : ℚ)
+    → 𝟘 < n
+    → m * n ≡ s
+    → M * n ≡ S
+    → Summed α β n s S
+    → Off ((n * w + α) * M + nat 2 * β) m M
+mean_off α β n s S m M p e E h =
+    (mul_cancel ℚ_algebra _ _ n p (up α β n s S m M e E h.0),
+      mul_cancel ℚ_algebra _ _ n p (down α β n s S m M e E h.1))
+  where
+    up : (α β n s S m M : ℚ)
+        → m * n ≡ s
+        → M * n ≡ S
+        → s ≤ S + ((n * w + α) * S + n * (nat 2 * β))
+        → m * n ≤ (M + ((n * w + α) * M + nat 2 * β)) * n
+    up α β n s S m M e E h = lin (h & e & E & multiple (n * w + α) E) (reify atom) unfold follows in tt
+
+    down : (α β n s S m M : ℚ)
+        → m * n ≡ s
+        → M * n ≡ S
+        → S ≤ s + ((n * w + α) * S + n * (nat 2 * β))
+        → M * n ≤ (m + ((n * w + α) * M + nat 2 * β)) * n
+    down α β n s S m M e E h = lin (h & e & E & multiple (n * w + α) E) (reify atom) unfold follows in tt
+
+-- Two errors in a row. a and b are the relative parts, and c is room for their product.
+pub chain : (a b c h k x y z : ℚ)
+    → 𝟘 ≤ b
+    → a * b ≤ c
+    → 𝟘 ≤ x
+    → Off (a * x + h) y x
+    → Off (b * y + k) z y
+    → Off ((a + b + c) * x + (h + k + b * h)) z x
+chain a b c h k x y z B C X p q =
+    (lin (p.0 & p.1 & q.0 & q.1 & B ✕ p.0 & B ✕ p.1 & C ✕ X) (reify atom) unfold follows in tt,
+      lin (p.0 & p.1 & q.0 & q.1 & B ✕ p.0 & B ✕ p.1 & C ✕ X) (reify atom) unfold follows in tt)
+
+-- eps is exact, so it adds no error.
+pub plus_exact : (a h m M e : ℚ) → 𝟘 ≤ a → 𝟘 ≤ e → Off (a * M + h) m M → Off (a * (M + e) + h) (m + e) (M + e)
+plus_exact a h m M e A E p =
+    (lin (p.0 & A ✕ E) (reify atom) unfold follows in tt, lin (p.1 & A ✕ E) (reify atom) unfold follows in tt)
+
+-- An absolute error that is a small part of x
+pub all_relative : (a h c a' x y : ℚ) → 𝟘 ≤ x → h ≤ c * x → a + c ≤ a' → Off (a * x + h) y x → Off (a' * x) y x
+all_relative a h c a' x y X H A p =
+    (lin (p.0 & H & A ✕ X) (reify atom) unfold follows in tt, lin (p.1 & H & A ✕ X) (reify atom) unfold follows in tt)

@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.softmax.crate.given use largest-given, powers-given, scale-given, scores-given
+from Rattle.softmax.crate.proofs.Filling use Filled
+from Rattle.softmax.crate.proofs.Largest use Leads
+from Rattle.softmax.specs use IsScore
+from Rattle.softmax.specs.Steps use IsPower, added, plus_zero
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Compare use le
+from RattleIeee.Float use Float, binary32, canonicalize, inf, is_nan
+from native.List use get_elem?, length, take
+from std.Bool use false, true
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub largest {𝓁} : largest-given {𝓁, _}
+largest = record {
+  loop-i = λ now.
+      (now.i ≤ length now.x.now)
+      × Leads now.x.now now.i now.max;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub powers {𝓁} : powers-given {𝓁, _}
+powers = record {
+  loop-i = λ now.
+      (now.i ≤ length now.x.now)
+      × (length now.y.old ≡ length now.x.now)
+      × Filled (λ j y. (x : Float) → get_elem? now.x.now j ≡ some x → IsPower now.max x y) now.i now.y.old
+      × (now.sum ≡ added plus_zero (take now.i now.y.old));
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub scale {𝓁} : scale-given {𝓁, _}
+scale = record {
+  loop-i = λ now.
+      (now.i ≤ now.i-end) × (now.i-end ≡ length now.args.y.old) × (length now.y.old ≡ length now.args.y.old)
+      × Filled (λ j z. (y : Float) → get_elem? now.args.y.old j ≡ some y → canonicalize z ≡ mul binary32 y now.v)
+          now.i now.y.old
+      × ((j : ℕ) → now.i ≤ j → get_elem? now.y.old j ≡ get_elem? now.args.y.old j);
+}
+
+abbrev pub scores {𝓁} : scores-given {𝓁, _}
+scores = record {
+  loop-i = λ now.
+      (now.i ≤ length now.x.now) × (length now.w.old ≡ length now.x.now) × (length now.mask.now ≡ length now.x.now)
+      × Filled
+          (λ j w. (x m : Float) → get_elem? now.x.now j ≡ some x → get_elem? now.mask.now j ≡ some m → IsScore now.scale x m w)
+          now.i now.w.old;
+  loop-i-measure = λ now. length now.x - now.i;
+}

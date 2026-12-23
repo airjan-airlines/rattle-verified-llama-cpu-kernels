@@ -1,0 +1,108 @@
+-- The algebra of RoPE's errors, over plain reals. In each lemma a capital letter is the size of a number.
+from Prim.Native.Nat use ◌^◌
+from Rattle.rope.crate.proofs.Errors use Off, mul_size, mul_size_neg
+from Rattle.rope.specs use rope_error, rotation_error, table_error
+from RattleFloats.Proofs.Real use ℝ_algebra
+from RattleFloats.Solve.Real use atom, follows, lin, of_≡, ◌&◌, ◌✕◌
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.Rat use ◌//◌
+use reals.Solver.Order as Ord
+from std.Path use subst, sym, ◌≡◌
+
+abbrev pub Own : ℝ → ℝ → Type 0
+Own a y = (y ≤ a) × (neg y ≤ a)
+
+pub own : (y : ℝ) → Own (abs y) y
+own y = (Ord.≤-abs ℝ_algebra y, Ord.neg-≤-abs ℝ_algebra y)
+
+pub abs_below : (y a : ℝ) → Own a y → abs y ≤ a
+abs_below y a h = Ord.abs-≤ ℝ_algebra y a h.0 h.1
+
+pub size_nonneg : (y : ℝ) → 𝟘 ≤ abs y
+size_nonneg = Ord.abs_nonneg ℝ_algebra
+
+-- s is y to within e, so s g is y g to within e |g|. (After kernels/silu/proofs/Gated.antt.)
+pub product_off : (y s g e b : ℝ) → Off e s y → Own b g → Off (e * b) (g * s) (g * y)
+product_off y s g e b h k =
+    let v = gap s y e h in
+    (go y s g _ (mul_size (s - y) g e b v.0 v.1 k.0 k.1),
+      back y s g _ (mul_size_neg (s - y) g e b v.0 v.1 k.0 k.1))
+  where
+    gap : (s y e : ℝ) → Off e s y → Own e (s - y)
+    gap s y e h =
+        (lin (h.0) (reify atom) unfold follows in tt, lin (h.1) (reify atom) unfold follows in tt)
+
+    go : (y s g w : ℝ) → (s - y) * g ≤ w → g * s ≤ g * y + w
+    go y s g w h = lin h (reify atom) unfold follows in tt
+
+    back : (y s g w : ℝ) → neg ((s - y) * g) ≤ w → g * y ≤ g * s + w
+    back y s g w h = lin h (reify atom) unfold follows in tt
+
+-- ---- Two products and their sum, each rounded to f32. A difference is the sum with b and n negated.
+
+abbrev pub One32 : ℝ → ℝ
+One32 a = rat (1 // (2 ^ 24)) * a + rat (1 // (2 ^ 150))
+
+pub sum_size : (a b m n A B : ℝ)
+    → Own A a → Own B b
+    → Off (One32 A) m a → Off (One32 B) n b
+    → Own ((𝟙 + rat (1 // (2 ^ 24))) * (A + B) + rat (1 // (2 ^ 149))) (m + n)
+sum_size a b m n A B h k p q =
+    (lin (h & k & p & q) (reify atom) unfold follows in tt,
+      lin (h & k & p & q) (reify atom) unfold follows in tt)
+
+pub rotated_off : (a b m n y A B S : ℝ)
+    → 𝟘 ≤ A → 𝟘 ≤ B
+    → Off (One32 A) m a → Off (One32 B) n b → Off (One32 S) y (m + n)
+    → S ≤ (𝟙 + rat (1 // (2 ^ 24))) * (A + B) + rat (1 // (2 ^ 149))
+    → Off ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 48))) * (A + B) + rat (1 // (2 ^ 148))) y (a + b)
+rotated_off a b m n y A B S PA PB p q r s =
+    (lin (PA & PB & p & q & r & s) (reify atom) unfold follows in tt,
+      lin (PA & PB & p & q & r & s) (reify atom) unfold follows in tt)
+
+pub Off-neg : (e a b : ℝ) → Off e a b → Off e (neg a) (neg b)
+Off-neg e a b h = (lin (h.1) (reify atom) unfold follows in tt, lin (h.0) (reify atom) unfold follows in tt)
+
+-- ---- The table. t is the exact angle and w the computed one, g the f64 result, r its rounding to f32.
+
+pub table_off : (v V W g r G T : ℝ)
+    → 𝟘 ≤ V → 𝟘 ≤ T → W ≤ V + (rat (1 // (2 ^ 53)) * T + rat (1 // (2 ^ 1000)))
+    → (w : ℝ)
+    → Off (rat (1 // (2 ^ 53)) * T + rat (1 // (2 ^ 1000))) w v
+    → Off (rat (1 // (2 ^ 51)) * W + rat (1 // (2 ^ 1000))) g w
+    → Off (One32 G) r g
+    → G ≤ W + (rat (1 // (2 ^ 51)) * W + rat (1 // (2 ^ 1000)))
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * V + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * T + rat (1 // (2 ^ 149))) r v
+table_off v V W g r G T PV PT hW w a b c d =
+    (lin (PV & PT & hW & a & b & c & d) (reify atom) unfold follows in tt,
+      lin (PV & PT & hW & a & b & c & d) (reify atom) unfold follows in tt)
+
+-- The size of a number that is near another
+pub size_near : (a b A e : ℝ) → Own A b → Off e a b → Own (A + e) a
+size_near a b A e h k =
+    (lin (h & k) (reify atom) unfold follows in tt, lin (h & k) (reify atom) unfold follows in tt)
+
+-- ---- Both. a and b are the products with the exact cosine and sine, a' and b' those with the table's.
+
+abbrev Part : (V T X : ℝ) → ℝ
+Part V T X =
+    ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * V + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * T + rat (1 // (2 ^ 149))) * X
+
+pub composed_off : (a b a' b' y A B A' B' V W T X Z : ℝ)
+    → 𝟘 ≤ A → 𝟘 ≤ B → 𝟘 ≤ X → 𝟘 ≤ Z → 𝟘 ≤ T * X → 𝟘 ≤ T * Z
+    → A ≡ X * V → B ≡ Z * W
+    → Own A a → Own B b
+    → Off (Part V T X) a' a
+    → Off (Part W T Z) b' b
+    → A' ≤ A + Part V T X → B' ≤ B + Part W T Z
+    → Off ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 48))) * (A' + B') + rat (1 // (2 ^ 148))) y (a' + b')
+    → Off
+        ((rat (3 // (2 ^ 24)) + rat (1 // (2 ^ 46))) * (A + B)
+          + ((rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 74))) * T + rat (1 // (2 ^ 148))) * (X + Z)
+          + rat (1 // (2 ^ 148)))
+        y (a + b)
+composed_off a b a' b' y A B A' B' V W T X Z PA PB PX PZ TX TZ eA eB h k p q r s z =
+    (lin (PA & PB & PX & PZ & TX & TZ & of_≡ eA & of_≡ eB & h & k & p & q & r & s & z) (reify atom) unfold follows in tt,
+      lin (PA & PB & PX & PZ & TX & TZ & of_≡ eA & of_≡ eB & h & k & p & q & r & s & z) (reify atom) unfold follows in tt)

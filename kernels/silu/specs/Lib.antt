@@ -1,0 +1,112 @@
+-- What SiLU is over the reals, and how near a float has to be to it.
+from Prim.Native.Nat use ℕ, ◌-◌ as ◌-ℕ◌, ◌^◌
+from RattleFloats.Rounds use real
+from RattleFloats.Solve.Real use atom, follows, lin
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Float use Float, inf, is_nan
+use reals.Analysis.Exp as Exp
+from native.List use get_elem?, length
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, inv, neg, rat, 𝟘, 𝟙, ◌#◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Field.FieldLaws use <_of_<_of_≤
+from reals.Field.Strict use zero-lt-one
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ, ◌//◌
+from std.Bool use false, true
+from std.List use List
+from std.Logic use inr, ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- 1 + e^-x
+abbrev pub denominator : ℝ → ℝ
+denominator x = 𝟙 + Exp.exp (neg x)
+
+above_one : (e : ℝ) → 𝟘 ≤ e → 𝟙 ≤ 𝟙 + e
+above_one e h = lin h (reify atom) unfold follows in tt
+
+pub denominator-pos : (x : ℝ) → 𝟘 < denominator x
+denominator-pos x =
+    <_of_<_of_≤ _ _ _ (zero-lt-one ℝ) (above_one _ (Exp.exp_nonneg (neg x)))
+
+-- x / (1 + e^-x), with the real numbers' own exponential
+unfoldable pub silu : ℝ → ℝ
+silu x = x * inv (denominator x) (inr (denominator-pos x))
+
+-- r is a finite float, at most relative * |y| + absolute from the real number y
+abbrev pub Near : (relative absolute : ℚ) → ℝ → Float → Type 0
+Near relative absolute y r =
+    IsFinite r × (abs (real r - y) ≤ rat relative * abs y + rat absolute)
+
+-- One rounding to f32 is 2^-24 and 2^-150. The rest is all that the steps in f64 add.
+abbrev pub relative : ℚ
+relative = Q.◌+◌ (1 // (2 ^ 24)) (1 // (2 ^ 48))
+
+abbrev pub absolute : ℚ
+absolute = Q.◌+◌ (1 // (2 ^ 150)) (1 // (2 ^ 790))
+
+abbrev pub IsSilu : Float → Float → Type 0
+IsSilu x r = IsFinite x → Near relative absolute (silu (real x)) r
+
+abbrev pub KeepsInfinity : Float → Float → Type 0
+KeepsInfinity x r = x ≡ inf false → r ≡ inf false
+
+-- At -∞ the formula is -∞ / ∞. Upstream gives a NaN there too.
+abbrev pub GivesNan : Float → Float → Type 0
+GivesNan x r = (x ≡ inf true) ⊎ (is_nan x ≡ true) → is_nan r ≡ true
+
+-- All that is said of one element
+abbrev pub Silu : Float → Float → Type 0
+Silu x r = IsSilu x r × KeepsInfinity x r × GivesNan x r
+
+-- ---- With a gate: silu(x) * g, where the product is rounded once more
+
+-- The two relative errors add up. The gate scales the absolute error of `silu`.
+abbrev pub gated_relative : ℚ
+gated_relative = Q.◌+◌ (1 // (2 ^ 23)) (1 // (2 ^ 46))
+
+abbrev pub gated_absolute : (gate : Float) → ℚ
+gated_absolute g =
+    Q.◌+◌ (Q.◌*◌ (Q.◌+◌ (1 // (2 ^ 150)) (1 // (2 ^ 172))) (Q.abs (val g))) (1 // (2 ^ 150))
+
+-- 2^128 less a few units: the product of the reals has to be this large before the result may be infinite.
+abbrev pub huge : ℚ
+huge = Q.nat (2 ^ 128 -ℕ 2 ^ 106)
+
+-- For finite arguments the result is no NaN. It is within the bound, or it is the infinity on the product's own side,
+-- and then the real product is at least `huge` in size.
+abbrev pub IsGated : (x gate result : Float) → Type 0
+IsGated x g r =
+    IsFinite x
+    → IsFinite g
+    → (is_nan r ≡ false)
+      × (IsFinite r → Near gated_relative (gated_absolute g) (silu (real x) * real g) r)
+      × (r ≡ inf false → rat huge ≤ silu (real x) * real g)
+      × (r ≡ inf true → silu (real x) * real g ≤ neg (rat huge))
+
+-- A NaN in either argument, or -∞ in x, gives a NaN, as upstream.
+abbrev pub GatedGivesNan : (x gate result : Float) → Type 0
+GatedGivesNan x g r =
+    (x ≡ inf true) ⊎ ((is_nan x ≡ true) ⊎ (is_nan g ≡ true)) → is_nan r ≡ true
+
+-- All that is said of one element
+abbrev pub Gated : (x gate result : Float) → Type 0
+Gated x g r = IsGated x g r × GatedGivesNan x g r
+
+-- ---- Slices
+
+-- As many results as arguments, and each belongs to the argument at its index.
+abbrev pub EachSilu : (xs results : List Float) → Type 0
+EachSilu xs ys =
+    (length ys ≡ length xs)
+    × ((i : ℕ) (x y : Float) → get_elem? xs i ≡ some x → get_elem? ys i ≡ some y → Silu x y)
+
+abbrev pub EachGated : (xs gates results : List Float) → Type 0
+EachGated xs gs ys =
+    (length ys ≡ length xs)
+    × ((i : ℕ) (x g y : Float)
+      → get_elem? xs i ≡ some x
+      → get_elem? gs i ≡ some g
+      → get_elem? ys i ≡ some y
+      → Gated x g y)

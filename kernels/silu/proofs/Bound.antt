@@ -1,0 +1,472 @@
+-- The steps of `silu`, put together: from the clause of `exp` to the bound.
+from Prim.Native.Nat use ℕ, ◌^◌
+from Rattle.core.specs.Lemmas.Numbers.Elementary.OfExponentials use exp_plus, finite_no_nan, val_nonneg
+from Rattle.core.specs.Lemmas.Numbers.Elementary.OfResults use of64, plus_zero, ◌≤ᶠ◌
+from Rattle.core.specs.Lemmas.Numbers.Elementary.Weaker use Near64-weaker
+use Rattle.core.specs.Numbers.Elementary as elementary
+from Rattle.core.specs.Numbers.Elementary use Near64, near
+from Rattle.silu.crate.proofs.Errors use Off, Off-abs, Off-widen, fl_off, quotient_off, rounded_huge, rounded_off
+from Rattle.silu.crate.proofs.Steps use
+    add_cases, add_one, divided, divided_by_huge, narrowed_val, one, val_small
+from Rattle.silu.specs use GivesNan, IsSilu, KeepsInfinity, Near, absolute, denominator, denominator-pos, relative, silu
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, canonicalize, fin, fits, inf, nan
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite
+from RattleFloats.Proofs.FloatOps use neg_val
+from RattleFloats.Proofs.Narrowing use widened
+from RattleFloats.Proofs.Powers use RoundsWithin-fewer
+from RattleFloats.Proofs.Real use abs_le, rat-add, rat-mul, rat_mono, rat_nonneg, ℝ_algebra
+from RattleFloats.Proofs.Sizes use rat-abs
+from RattleFloats.Rounds use RoundsWithin, real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, of_≡, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use HasVal, IsFinite, fl, val
+use reals.Analysis.Exp as Exp
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, inv, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Field.FieldLaws use mul-inv
+from reals.Field.Size use mul_cancel
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use ≤_dec
+use reals.Solver.Order as Ord
+use reals.Solver.Ring as Ring
+from std.Bool use Bool, false, false≢true, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- exp
+
+-- What p is, for a power t: near it, or infinite if t is vast.
+abbrev pub Power : ℝ → Float → Type 0
+Power t p =
+    (IsFinite p × Q.◌≤◌ Q.𝟘 (val p) × Off (rat (1 // (2 ^ 51)) * t + rat (1 // (2 ^ 1000))) (real p) t)
+    ⊎ ((p ≡ inf false) × rat ((2 ^ 1000) // 1) ≤ t)
+
+power_of : (y : ℝ) (p : Float)
+    → 𝟘 ≤ y
+    → plus_zero ≤ᶠ p
+    → RoundsWithin binary64 52 y p
+    → Power y p
+power_of y (nan _ _ _) _ never _ = absurd (false≢true never)
+power_of y (inf true) _ never _ = absurd (false≢true never)
+power_of y (inf false) nonneg _ h = inr (refl, rounded_huge 52 y nonneg h)
+power_of y (fin s m e) nonneg above h =
+    inl (tt, val_nonneg (fin s m e) tt above,
+      Off-widen _ _ _ _ (go y _ (Ord.abs_of_nonneg ℝ_algebra y nonneg) nonneg)
+        (rounded_off binary64 52 y (fin s m e) h tt))
+  where
+    go : (y a : ℝ)
+        → a ≡ y
+        → 𝟘 ≤ y
+        → (rat (1 // (2 ^ 52)) + rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 53)) * rat (1 // (2 ^ 52))) * a
+            + rat (1 // (2 ^ 1075))
+          ≤ rat (1 // (2 ^ 51)) * y + rat (1 // (2 ^ 1000))
+    go y a e h = lin (of_≡ e & h) (reify atom) unfold follows in tt
+
+pub exp_power :
+    (z p : Float) → IsFinite z → Near64 (elementary.exp z) p → Power (Exp.exp (real z)) p
+exp_power (fin s m e) p _ h =
+    let y = Exp.exp (real (fin s m e)) in
+    power_of y p (Exp.exp_nonneg (real (fin s m e)))
+      (exp_plus binary64 (fin s m e) p refl (of64 (near y) p h))
+      (elim (Near64-weaker y p h) [
+        | inl it ↦ RoundsWithin-fewer binary64 52 56 y p omega it
+        | inr it ↦ it.1
+      ])
+exp_power (inf _) _ never _ = absurd never
+exp_power (nan _ _ _) _ never _ = absurd never
+
+-- ---- Over the reals
+
+abbrev Own : ℝ → ℝ → Type 0
+Own a y = (y ≤ a) × (neg y ≤ a)
+
+own : (y : ℝ) → Own (abs y) y
+own y = (Ord.≤-abs ℝ_algebra y, Ord.neg-≤-abs ℝ_algebra y)
+
+abs_below : (y a : ℝ) → y ≤ a → neg y ≤ a → abs y ≤ a
+abs_below = Ord.abs-≤ ℝ_algebra
+
+-- Where nothing overflows. P is the computed power, S, Z and U are the sizes of 1 + P, z and q.
+usual : (y t P d z q r S Z U a : ℝ)
+    → z * d ≡ y * (𝟙 + t)
+    → 𝟘 ≤ t
+    → 𝟘 ≤ P
+    → 𝟙 ≤ d
+    → Off (rat (1 // (2 ^ 51)) * t + rat (1 // (2 ^ 1000))) P t
+    → Off (rat (1 // (2 ^ 53)) * S + rat (1 // (2 ^ 1075))) d (𝟙 + P)
+    → Off (rat (1 // (2 ^ 53)) * Z + rat (1 // (2 ^ 1075))) q z
+    → Off (rat (1 // (2 ^ 24)) * U + rat (1 // (2 ^ 150))) r q
+    → Own a y
+    → (S ≤ 𝟙 + P) × (Own Z z → Z ≤ Z)
+    → ((v : ℝ) → Own v z → Z ≤ v)
+    → ((v : ℝ) → Own v q → U ≤ v)
+    → Off
+        ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * a
+          + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790))))
+        r y
+usual y t P d z q r S Z U a e T P0 D p dd qq rr h s zs qs =
+    let near = first t P d S T p dd s.0 in
+    let close = quotient_off y z d (𝟙 + t) a _ (rat (1 // (2 ^ 49))) e near (second t d T near) (lin D (reify atom) unfold follows in tt) h.0 h.1 in
+    let A : 𝟘 ≤ a = lin h (reify atom) unfold follows in tt in
+    let u = zs _ (third y z a A h close) in
+    let v = qs _ (fourth y z q Z a A h close qq u) in last y z q r Z U a A close qq rr u v
+  where
+    first : (t P d S : ℝ)
+        → 𝟘 ≤ t
+        → Off (rat (1 // (2 ^ 51)) * t + rat (1 // (2 ^ 1000))) P t
+        → Off (rat (1 // (2 ^ 53)) * S + rat (1 // (2 ^ 1075))) d (𝟙 + P)
+        → S ≤ 𝟙 + P
+        → Off (rat (1 // (2 ^ 50)) * (𝟙 + t)) d (𝟙 + t)
+    first t P d S T p dd s =
+        (lin (T & p & dd & s) (reify atom) unfold follows in tt,
+          lin (T & p & dd & s) (reify atom) unfold follows in tt)
+
+    second : (t d : ℝ)
+        → 𝟘 ≤ t
+        → Off (rat (1 // (2 ^ 50)) * (𝟙 + t)) d (𝟙 + t)
+        → rat (1 // (2 ^ 50)) * (𝟙 + t) ≤ rat (1 // (2 ^ 49)) * d
+    second t d T h = lin (T & h) (reify atom) unfold follows in tt
+
+    third : (y z a : ℝ)
+        → 𝟘 ≤ a
+        → Own a y
+        → Off (rat (1 // (2 ^ 49)) * a) z y
+        → Own ((𝟙 + rat (1 // (2 ^ 49))) * a) z
+    third y z a A h k =
+        (lin (A & h & k) (reify atom) unfold follows in tt,
+          lin (A & h & k) (reify atom) unfold follows in tt)
+
+    fourth : (y z q Z a : ℝ)
+        → 𝟘 ≤ a
+        → Own a y
+        → Off (rat (1 // (2 ^ 49)) * a) z y
+        → Off (rat (1 // (2 ^ 53)) * Z + rat (1 // (2 ^ 1075))) q z
+        → Z ≤ (𝟙 + rat (1 // (2 ^ 49))) * a
+        → Own ((𝟙 + rat (1 // (2 ^ 48))) * a + rat (1 // (2 ^ 1000))) q
+    fourth y z q Z a A h k l u =
+        (lin (A & h & k & l & u) (reify atom) unfold follows in tt,
+          lin (A & h & k & l & u) (reify atom) unfold follows in tt)
+
+    last : (y z q r Z U a : ℝ)
+        → 𝟘 ≤ a
+        → Off (rat (1 // (2 ^ 49)) * a) z y
+        → Off (rat (1 // (2 ^ 53)) * Z + rat (1 // (2 ^ 1075))) q z
+        → Off (rat (1 // (2 ^ 24)) * U + rat (1 // (2 ^ 150))) r q
+        → Z ≤ (𝟙 + rat (1 // (2 ^ 49))) * a
+        → U ≤ (𝟙 + rat (1 // (2 ^ 48))) * a + rat (1 // (2 ^ 1000))
+        → Off
+            ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * a
+              + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790))))
+            r y
+    last y z q r Z U a A k l m u v =
+        (lin (A & k & l & m & u & v) (reify atom) unfold follows in tt,
+          lin (A & k & l & m & u & v) (reify atom) unfold follows in tt)
+
+-- An f32 over a vast number is next to nothing.
+shrinks : (x y D X : ℝ)
+    → y * D ≡ x
+    → Own X x
+    → X ≤ rat ((2 ^ 128) // 1)
+    → rat ((2 ^ 999) // 1) ≤ D
+    → Own (rat (1 // (2 ^ 860))) y
+shrinks x y D X e h k l =
+    let some : ¬ (D ≤ 𝟘) = lin l (reify atom) unfold follows in tt in
+    (mul_cancel D _ _ some (lin (of_≡ e & h & k & l) (reify atom) unfold follows in tt),
+      mul_cancel D _ _ some (lin (of_≡ e & h & k & l) (reify atom) unfold follows in tt))
+
+-- Where the power is vast, so that y and q are both next to nothing.
+vast : (y q r U a : ℝ)
+    → Own (rat (1 // (2 ^ 860))) y
+    → Own (rat (1 // (2 ^ 850))) q
+    → Off (rat (1 // (2 ^ 24)) * U + rat (1 // (2 ^ 150))) r q
+    → U ≤ rat (1 // (2 ^ 850))
+    → 𝟘 ≤ a
+    → Off
+        ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * a
+          + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790))))
+        r y
+vast y q r U a h k l m A =
+    (lin (h & k & l & m & A) (reify atom) unfold follows in tt,
+      lin (h & k & l & m & A) (reify atom) unfold follows in tt)
+
+-- ---- The bound
+
+pub silu-mul : (x : ℝ) → silu x * denominator x ≡ x
+unfolding silu
+silu-mul x = go x (denominator x) _ (mul-inv _ _)
+  where
+    go : (x d i : ℝ) → d * i ≡ 𝟙 → x * i * d ≡ x
+    go x d i e =
+        RattleFloats.Solve.Real.to_≡
+          (lin (RattleFloats.Solve.Real.multiple x (of_≡ e)) (reify atom) unfold follows in tt)
+
+real_neg : (x : Float) → IsFinite x → real (F.neg x) ≡ neg (real x)
+real_neg x finite = ap rat (neg_val x finite).1 ∙ Ring.rat-neg ℝ_algebra (val x)
+
+-- The clause's form of a distance.
+near_of : (y : ℝ) (r : Float)
+    → IsFinite r
+    → Off
+        ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * abs y
+          + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790))))
+        (real r) y
+    → Near relative absolute y r
+near_of y r finite h =
+    (finite,
+      subst (λ z. abs (real r - y) ≤ z)
+        (sym (λ i. rat-add (1 // (2 ^ 24)) (1 // (2 ^ 48)) i * abs y
+          + rat-add (1 // (2 ^ 150)) (1 // (2 ^ 790)) i))
+        (Off-abs _ _ _ h))
+
+off_as : (v w : ℚ) (e b : ℝ) → v ≡ w → Off e (rat w) b → Off e (rat v) b
+off_as v w e b is h = subst (λ z. Off e (rat z) b) (sym is) h
+
+mod _ (x p : Float) (held : T (fits binary32 x)) (finite : IsFinite x) where
+  abbrev t : ℝ
+  t = Exp.exp (neg (real x))
+
+  abbrev y : ℝ
+  y = silu (real x)
+
+  abbrev d : Float
+  d = F.add binary64 one p
+
+  abbrev q : Float
+  q = F.div binary64 x d
+
+  abbrev r : Float
+  r = F.rounded binary32 q
+
+  size : abs (real x) ≤ rat ((2 ^ 128) // 1)
+  size =
+      subst (λ z. z ≤ rat ((2 ^ 128) // 1)) (rat-abs ℝ_algebra (val x))
+        (rat_mono _ _ (val_small x held finite))
+
+  -- The last step, which every case shares
+  cast : IsFinite q
+      → Q.◌≤◌ (Q.abs (val q)) (Q.abs (val x))
+      → HasVal r (fl binary32 (val q))
+  cast own small = narrowed_val x q held finite own small
+
+  when_usual : IsFinite p
+      → Q.◌≤◌ Q.𝟘 (val p)
+      → Off (rat (1 // (2 ^ 51)) * t + rat (1 // (2 ^ 1000))) (real p) t
+      → Q.◌≤◌ (val p) (nat (2 ^ 1000))
+      → Near relative absolute y r
+  when_usual p_fin P0 h small =
+      let ((d_fin, d_is), least) = add_one p p_fin P0 (inr small) in
+      let (z, z_is, (q_fin, q_is), less) = divided x d held finite d_fin least in
+      let (r_fin, r_is) = cast q_fin less in
+      let sum : rat {R = ℝ} (Q.◌+◌ Q.𝟙 (val p)) ≡ 𝟙 + real p = rat-add _ _ in
+      let P = rat_nonneg _ P0 in
+      let same : rat z * real d ≡ y * (𝟙 + t) =
+        sym (rat-mul _ _) ∙ ap rat z_is ∙ sym (silu-mul (real x)) in
+      near_of y r r_fin (
+        usual y t (real p) (real d) (rat z) (real q) (real r) (abs (𝟙 + real p)) (abs (rat z))
+          (abs (real q)) (abs y) same (Exp.exp_nonneg _) P (rat_mono _ _ least) h
+          (off_as _ _ _ _ d_is
+            (subst (λ w. Off (rat (1 // (2 ^ 53)) * abs w + rat (1 // (2 ^ 1075)))
+                (rat (fl binary64 (Q.◌+◌ Q.𝟙 (val p)))) w)
+              sum (fl_off binary64 _)))
+          (off_as _ _ _ _ q_is (fl_off binary64 z)) (off_as _ _ _ _ r_is (fl_off binary32 (val q)))
+          (own y) (above (real p) P, λ _. Ord.≤_refl ℝ_algebra _)
+          (λ v k. abs_below _ v k.0 k.1) λ v k. abs_below _ v k.0 k.1)
+    where
+      above : (P : ℝ) → 𝟘 ≤ P → abs (𝟙 + P) ≤ 𝟙 + P
+      above P h =
+          abs_below _ _ (lin h (reify atom) unfold follows in tt)
+            (lin h (reify atom) unfold follows in tt)
+
+  when_vast : rat ((2 ^ 999) // 1) ≤ t
+      → IsFinite q
+      → Q.◌≤◌ (Q.abs (val q)) (Q.abs (val x))
+      → Own (rat (1 // (2 ^ 850))) (real q)
+      → Near relative absolute y r
+  when_vast far q_fin less tiny =
+      let (r_fin, r_is) = cast q_fin less in
+      near_of y r r_fin (
+        vast y (real q) (real r) (abs (real q)) (abs y)
+          (shrinks (real x) y (𝟙 + t) (abs (real x)) (silu-mul (real x)) (own (real x)) size
+            (lin far (reify atom) unfold follows in tt))
+          tiny (off_as _ _ _ _ r_is (fl_off binary32 (val q))) (abs_below _ _ tiny.0 tiny.1)
+          (Ord.abs_nonneg ℝ_algebra y))
+
+  -- 1 + p is infinite
+  when_infinite : rat ((2 ^ 999) // 1) ≤ t → (s : Bool) → d ≡ inf s → Near relative absolute y r
+  when_infinite far s is =
+      let (q_fin, q_is) =
+        subst (λ v. HasVal (F.div binary64 x v) Q.𝟘) (sym is) (divided_by_huge x s finite) in
+      when_vast far q_fin
+        (subst (λ v. Q.◌≤◌ (Q.abs v) (Q.abs (val x))) (sym q_is)
+          (S.lin (Ord.abs_nonneg reals.Rational.RatLaws.ℚ_algebra (val x) S.& zero_size) (reify S.atom) unfold follows in tt))
+        (subst (λ v. Own (rat (1 // (2 ^ 850))) (rat v)) (sym q_is) (small tt))
+    where
+      zero_size : Q.abs Q.𝟘 ≡ Q.𝟘
+      zero_size = Ord.abs_of_nonneg reals.Rational.RatLaws.ℚ_algebra Q.𝟘 (unfold Q.computes in tt)
+
+      small : Unit {0} → Own (rat (1 // (2 ^ 850))) (rat Q.𝟘)
+      small u = (lin u (reify atom) unfold follows in tt, lin u (reify atom) unfold follows in tt)
+
+  -- p is finite and vast, and so is 1 + p unless it is infinite
+  when_large : IsFinite p
+      → Q.◌≤◌ Q.𝟘 (val p)
+      → Off (rat (1 // (2 ^ 51)) * t + rat (1 // (2 ^ 1000))) (real p) t
+      → Q.◌≤◌ (nat (2 ^ 1000)) (val p)
+      → Near relative absolute y r
+  when_large p_fin P0 h large =
+      let far = beyond (real p) t (rat_mono _ _ large) (Exp.exp_nonneg _) h in
+      elim (add_cases p p_fin) [
+        | inr (s, is) ↦ when_infinite far s is
+        | inl d_fin ↦
+            let ((_, d_is), least) = add_one p p_fin P0 (inl d_fin) in
+            let (z, z_is, (q_fin, q_is), less) = divided x d held finite d_fin least in
+            let sum : rat {R = ℝ} (Q.◌+◌ Q.𝟙 (val p)) ≡ 𝟙 + real p = rat-add _ _ in
+            let wide = deep (real p) (real d) _ (rat_mono _ _ large) (own (𝟙 + real p)) (
+              off_as _ _ _ _ d_is
+                (subst (λ w. Off (rat (1 // (2 ^ 53)) * abs w + rat (1 // (2 ^ 1075)))
+                    (rat (fl binary64 (Q.◌+◌ Q.𝟙 (val p)))) w)
+                  sum (fl_off binary64 _))) (above (real p) (rat_mono _ _ large)) in
+            let tiny =
+              shrinks (real x) (rat z) (real d) (abs (real x)) (sym (rat-mul _ _) ∙ ap rat z_is)
+                (own (real x)) size wide in
+            when_vast far q_fin less
+              (still (rat z) (real q) _ tiny (abs_below _ _ tiny.0 tiny.1)
+                (off_as _ _ _ _ q_is (fl_off binary64 z)))
+      ]
+    where
+      beyond : (P t : ℝ)
+          → rat ((2 ^ 1000) // 1) ≤ P
+          → 𝟘 ≤ t
+          → Off (rat (1 // (2 ^ 51)) * t + rat (1 // (2 ^ 1000))) P t
+          → rat ((2 ^ 999) // 1) ≤ t
+      beyond P t h T k = lin (h & T & k) (reify atom) unfold follows in tt
+
+      above : (P : ℝ) → rat ((2 ^ 1000) // 1) ≤ P → abs (𝟙 + P) ≤ 𝟙 + P
+      above P h =
+          abs_below _ _ (lin h (reify atom) unfold follows in tt)
+            (lin h (reify atom) unfold follows in tt)
+
+      deep : (P d S : ℝ)
+          → rat ((2 ^ 1000) // 1) ≤ P
+          → Own S (𝟙 + P)
+          → Off (rat (1 // (2 ^ 53)) * S + rat (1 // (2 ^ 1075))) d (𝟙 + P)
+          → S ≤ 𝟙 + P
+          → rat ((2 ^ 999) // 1) ≤ d
+      deep P d S h _ k l = lin (h & k & l) (reify atom) unfold follows in tt
+
+      still : (z q Z : ℝ)
+          → Own (rat (1 // (2 ^ 860))) z
+          → Z ≤ rat (1 // (2 ^ 860))
+          → Off (rat (1 // (2 ^ 53)) * Z + rat (1 // (2 ^ 1075))) q z
+          → Own (rat (1 // (2 ^ 850))) q
+      still z q Z h k l =
+          (lin (h & k & l) (reify atom) unfold follows in tt,
+            lin (h & k & l) (reify atom) unfold follows in tt)
+
+  by_power : Power t p → Near relative absolute y r
+  by_power (inl (p_fin, P0, h)) = elim (≤_dec (val p) (nat (2 ^ 1000))) [
+    | inl small ↦ when_usual p_fin P0 h small
+    | inr large ↦ when_large p_fin P0 h (reals.Rational.RatLaws.total _ _ large)
+  ]
+  by_power (inr (is, far)) =
+      when_infinite (lin far (reify atom) unfold follows in tt) false (ap (F.add binary64 one) is)
+
+  -- What the code's last value has, given what the library says of `exp`
+  pub is_near : Near64 (elementary.exp (F.neg x)) p → Near relative absolute y r
+  is_near h =
+      by_power (
+        subst (λ v. Power (Exp.exp v) p) (real_neg x finite)
+          (exp_power (F.neg x) p (neg_val x finite).0 h))
+
+-- ---- From the code's values, where a NaN may have lost its bits
+
+pub same_finite : (w x : Float) → canonicalize w ≡ x → IsFinite x → w ≡ x
+same_finite (fin _ _ _) x is _ = is
+same_finite (inf _) x is _ = is
+same_finite (nan _ _ _) x is finite = absurd (subst IsFinite (sym is) finite)
+
+pub same_infinite : (w : Float) (s : Bool) → canonicalize w ≡ inf s → w ≡ inf s
+same_infinite (fin _ _ _) s is = is
+same_infinite (inf _) s is = is
+same_infinite (nan _ _ _) s is = absurd (false≢true (sym (ap F.is_nan is)))
+
+pub still_nan : (w : Float) → F.is_nan (canonicalize w) ≡ true → F.is_nan w ≡ true
+still_nan (nan _ _ _) h = h
+still_nan (inf _) h = h
+still_nan (fin _ _ _) h = h
+
+forgotten : (p : Float) → F.add binary64 one (canonicalize p) ≡ F.add binary64 one p
+forgotten (nan _ _ _) = refl
+forgotten (inf _) = refl
+forgotten (fin _ _ _) = refl
+
+-- The values that `silu` names, and what each step says of them
+pub record Run (x result : Float) : Type 0 where
+  pub wide : Float
+  pub power : Float
+  pub nearest : Float
+  pub widened_is : canonicalize wide ≡ F.rounded binary64 x
+  pub power_is : Near64 (elementary.exp (F.neg wide)) power
+  pub nearest_is :
+      nearest
+      ≡ F.rounded binary32
+          (F.div binary64 (canonicalize wide) (F.add binary64 one (canonicalize power)))
+  pub result_is : canonicalize result ≡ nearest
+
+pub silu_near : (x result : Float) → T (fits binary32 x) → Run x result → IsSilu x result
+silu_near x result held it finite =
+    let same : it.wide ≡ x =
+      same_finite it.wide x (it.widened_is ∙ widened x held ∙ canonicalize_finite x finite) finite in
+    let found =
+      is_near x it.power held finite
+        (subst (λ w. Near64 (elementary.exp (F.neg w)) it.power) same it.power_is) in
+    let is : canonicalize result ≡ F.rounded binary32 (F.div binary64 x (F.add binary64 one it.power)) =
+      it.result_is ∙ it.nearest_is
+      ∙ λ i. F.rounded binary32
+          (F.div binary64 ((it.widened_is ∙ widened x held ∙ canonicalize_finite x finite) i)
+            (forgotten it.power i)) in
+    subst (Near relative absolute (silu (real x))) (sym (same_finite result _ is found.0)) found
+
+at_top : (p : Float)
+    → Near64 (elementary.exp (F.neg (inf false))) p
+    → F.rounded binary32 (F.div binary64 (inf false) (F.add binary64 one (canonicalize p))) ≡ inf false
+at_top p is = ap (λ p. F.rounded binary32 (F.div binary64 (inf false) (F.add binary64 one (canonicalize p)))) is
+
+at_bottom : (p : Float)
+    → Near64 (elementary.exp (F.neg (inf true))) p
+    → F.is_nan (F.rounded binary32 (F.div binary64 (inf true) (F.add binary64 one (canonicalize p)))) ≡ true
+at_bottom p is =
+    ap (λ p. F.is_nan (F.rounded binary32 (F.div binary64 (inf true) (F.add binary64 one (canonicalize p))))) is
+
+pub silu_up : (x result : Float) → Run x result → KeepsInfinity x result
+silu_up x result it top =
+    let same = it.widened_is ∙ ap (F.rounded binary64) top in
+    same_infinite result false (
+      it.result_is ∙ it.nearest_is
+      ∙ ap (λ w. F.rounded binary32 (F.div binary64 w (F.add binary64 one (canonicalize it.power)))) same
+      ∙ at_top it.power
+          (subst (λ w. Near64 (elementary.exp (F.neg w)) it.power) (same_infinite it.wide false same)
+            it.power_is))
+
+pub silu_nan : (x result : Float) → Run x result → GivesNan x result
+silu_nan x result it (inl bottom) =
+    let same = it.widened_is ∙ ap (F.rounded binary64) bottom in
+    still_nan result (
+      ap F.is_nan
+        (it.result_is ∙ it.nearest_is
+          ∙ ap (λ w. F.rounded binary32 (F.div binary64 w (F.add binary64 one (canonicalize it.power)))) same)
+      ∙ at_bottom it.power
+          (subst (λ w. Near64 (elementary.exp (F.neg w)) it.power) (same_infinite it.wide true same)
+            it.power_is))
+silu_nan (nan _ _ _) result it (inr _) =
+    still_nan result (
+      ap F.is_nan
+        (it.result_is ∙ it.nearest_is
+          ∙ ap (λ w. F.rounded binary32 (F.div binary64 w (F.add binary64 one (canonicalize it.power))))
+              it.widened_is))
+silu_nan (inf _) _ _ (inr never) = absurd (false≢true never)
+silu_nan (fin _ _ _) _ _ (inr never) = absurd (false≢true never)

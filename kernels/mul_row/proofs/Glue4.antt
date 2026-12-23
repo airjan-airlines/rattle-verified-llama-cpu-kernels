@@ -1,0 +1,161 @@
+-- From the structs of the q4_K dot product to the bytes that they were read from.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.mul_row.crate.proofs.D4.Dots use left, left_is, mins_part, quants_part, right, right_is, total-ext, total-scale
+from Rattle.mul_row.crate.proofs.Glue use by_block, decoded_at, gamma_nonneg, total-abs, total-first, total-mono, total-plus
+from Rattle.mul_row.crate.proofs.Half use value_bound
+from Rattle.mul_row.crate.proofs.Q8.Math use nonneg, of_eq, size-mul
+from Rattle.mul_row.specs use AllHold4, Holds4, IsNearQuantized4, decoded, mass4, weight4
+from Rattle.mul_row.specs.Dot4 use
+    Each, HasSums, IsAtMost, IsDot, IsWeights, activation, block_dot, block_size, dot, gamma, min_of,
+    quant, rational, row, scale, size, tiny, total, weight
+use Rattle.mul_row.specs.Format4 as F4
+from Rattle.mul_row.specs.Half use exponent, value
+from Rattle.mul_row.specs.Quantize use At
+from Rattle.mul_row.types use BlockQ4K, BlockQ8K
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from RattleIeee.Float use Float
+from native.Bool use ltb
+from native.List use get_or, length
+from reals.Rational.Rat use abs, nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use nat_mono, ≤_trans, ℚ_algebra
+use reals.Solver.Order as Ord
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One block
+
+mod _ (w : List ℕ) (at : ℕ) (b : BlockQ4K) (h : Holds4 w at b) where
+  pub same_scale : (j : ℕ) → N.◌<◌ j 8 → scale b.scales j ≡ F4.scale w at j
+  same_scale j few = λ i.
+      cond (ltb j 4) (h.scales j omega i % 64) (h.scales (j N.+ 4) omega i % 16 N.+ h.scales (j N.- 4) omega i N./ 64 N.* 16)
+
+  pub same_min : (j : ℕ) → N.◌<◌ j 8 → min_of b.scales j ≡ F4.min_of w at j
+  same_min j few = λ i.
+      cond (ltb j 4) (h.scales (j N.+ 4) omega i % 64) (h.scales (j N.+ 4) omega i N./ 16 N.+ h.scales j omega i N./ 64 N.* 16)
+
+  pub same_quant : (k : ℕ) → N.◌<◌ k 256 → quant b.qs k ≡ F4.quant w at k
+  same_quant k few =
+      ap (λ v. cond (ltb (k % 64) 32) (v % 16) (v N./ 16))
+        (h.qs (k N./ 64 N.* 32 N.+ k % 32) omega ∙ ap (λ n. F4.byte w at n) omega)
+
+  abbrev pub main_part : ℕ → ℚ
+  main_part k = value (F4.d w at) * nat (F4.scale w at (k N./ 32)) * nat (F4.quant w at k)
+
+  abbrev pub min_part : ℕ → ℚ
+  min_part k = value (F4.dmin w at) * nat (F4.min_of w at (k N./ 32))
+
+  -- The struct's weights are the numbers of the decoder's spec.
+  pub same_weight : (k : ℕ) → N.◌<◌ k 256 → weight b k ≡ F4.number w at k
+  same_weight k few =
+      (λ i. h.d.1 i * (nat (same_scale (k N./ 32) omega i) * nat (same_quant k few i)) - h.dmin.1 i * nat (same_min (k N./ 32) omega i))
+      ∙ regroup (value (F4.d w at)) (nat (F4.scale w at (k N./ 32))) (nat (F4.quant w at k)) (min_part k)
+    where
+      regroup : (d s q m : ℚ) → d * (s * q) - m ≡ d * s * q - m
+      regroup d s q m = ring (reify atom) unfold alike in tt
+
+  mod _ (y : BlockQ8K) where
+    main_sum : HasSums y → abs (quants_part b y) ≤ total (λ k. abs (main_part k) * abs (activation y k)) 256
+    main_sum _ =
+        ≤_trans _ _ _ (of_eq (ap abs (ap (λ z. val b.d * val y.d * z) (left_is b y) ∙ sym (total-scale (val b.d * val y.d) (left b y) 256))))
+          (≤_trans _ _ _ (total-abs (λ k. val b.d * val y.d * left b y k) 256) (total-mono (λ k. abs (val b.d * val y.d * left b y k)) (λ k. abs (main_part k) * abs (activation y k)) 256 λ k few. of_eq (
+            ap abs (shuffle (val b.d) (val y.d) (nat (scale b.scales (k N./ 32))) (nat (quant b.qs k)) (rational (get_or y.qs k (RattleIntegers.Integer.pos 0)))
+              ∙ λ i. h.d.1 i * nat (same_scale (k N./ 32) omega i) * nat (same_quant k few i) * activation y k)
+            ∙ size-mul (main_part k) (activation y k))))
+      where
+        shuffle : (d e s q a : ℚ) → d * e * (s * (q * a)) ≡ d * s * q * (e * a)
+        shuffle d e s q a = ring (reify atom) unfold alike in tt
+
+    min_sum : HasSums y → abs (mins_part b y) ≤ total (λ k. abs (min_part k) * abs (activation y k)) 256
+    min_sum sums =
+        ≤_trans _ _ _ (of_eq (ap abs (ap (λ z. val b.dmin * val y.d * z) (right_is b y sums) ∙ sym (total-scale (val b.dmin * val y.d) (right b y) 256))))
+          (≤_trans _ _ _ (total-abs (λ k. val b.dmin * val y.d * right b y k) 256) (total-mono (λ k. abs (val b.dmin * val y.d * right b y k)) (λ k. abs (min_part k) * abs (activation y k)) 256 λ k few. of_eq (
+            ap abs (shuffle (val b.dmin) (val y.d) (nat (min_of b.scales (k N./ 32))) (rational (get_or y.qs k (RattleIntegers.Integer.pos 0)))
+              ∙ λ i. h.dmin.1 i * nat (same_min (k N./ 32) omega i) * activation y k)
+            ∙ size-mul (min_part k) (activation y k))))
+      where
+        shuffle : (d e m a : ℚ) → d * e * (m * a) ≡ d * m * (e * a)
+        shuffle d e m a = ring (reify atom) unfold alike in tt
+
+    pub block_size_small : HasSums y
+        → block_size b y ≤ total (λ k. (abs (main_part k) + abs (min_part k)) * abs (activation y k)) 256
+    block_size_small sums =
+        ≤_trans _ _ _ (Ord.add-le-add ℚ_algebra _ _ _ _ (main_sum sums) (min_sum sums))
+          (of_eq (total-plus (λ k. abs (main_part k) * abs (activation y k)) (λ k. abs (min_part k) * abs (activation y k)) 256
+            ∙ total-ext (λ k. abs (main_part k) * abs (activation y k) + abs (min_part k) * abs (activation y k)) (λ k. (abs (main_part k) + abs (min_part k)) * abs (activation y k)) 256 λ k _. ring (reify atom) unfold alike in tt))
+
+-- ---- Rows
+
+row_is : (f : BlockQ4K → BlockQ8K → ℚ) (g : ℕ → ℚ) (xs : List BlockQ4K) (ys : List BlockQ8K) → length xs ≡ length ys
+    → ((b : ℕ) (x : BlockQ4K) (y : BlockQ8K) → At xs b x → At ys b y → f x y ≡ g b) → row f xs ys ≡ total g (length xs)
+row_is f g [] _ same h = refl
+row_is f g (_ ∷ _) [] same h = absurd omega
+row_is f g (x ∷ xs) (y ∷ ys) same h =
+    (λ i. h 0 x y refl refl i + row_is f (λ b. g (suc b)) xs ys omega (λ b x y p q. h (suc b) x y p q) i) ∙ sym (total-first g (length xs))
+
+row_small : (f : BlockQ4K → BlockQ8K → ℚ) (g : ℕ → ℚ) (xs : List BlockQ4K) (ys : List BlockQ8K) → length xs ≡ length ys
+    → ((b : ℕ) (x : BlockQ4K) (y : BlockQ8K) → At xs b x → At ys b y → f x y ≤ g b) → row f xs ys ≤ total g (length xs)
+row_small f g [] _ same h = Ord.≤_refl ℚ_algebra 𝟘
+row_small f g (_ ∷ _) [] same h = absurd omega
+row_small f g (x ∷ xs) (y ∷ ys) same h =
+    ≤_trans _ _ _ (Ord.add-le-add ℚ_algebra _ _ _ _ (h 0 x y refl refl) (row_small f (λ b. g (suc b)) xs ys omega (λ b x y p q. h (suc b) x y p q)))
+      (of_eq (sym (total-first g (length xs))))
+
+mod _ (w : List ℕ) (xs : List BlockQ4K) (ys : List BlockQ8K) (hold : AllHold4 w xs) (same : length xs ≡ length ys) where
+  weight_at : (b k : ℕ) → N.◌<◌ k 256 → weight4 w (256 N.* b N.+ k) ≡ F4.number w (b N.* 144) k
+  weight_at b k few =
+      let b_is : (256 N.* b N.+ k) N./ 256 ≡ b = omega only few in
+      let k_is : (256 N.* b N.+ k) % 256 ≡ k = omega only few in
+      λ i. F4.number w (b_is i N.* 144) (k_is i)
+
+  mass_at : (b k : ℕ) → N.◌<◌ k 256 → mass4 w (256 N.* b N.+ k)
+      ≡ abs (value (F4.d w (b N.* 144)) * nat (F4.scale w (b N.* 144) (k N./ 32)) * nat (F4.quant w (b N.* 144) k))
+        + abs (value (F4.dmin w (b N.* 144)) * nat (F4.min_of w (b N.* 144) (k N./ 32)))
+  mass_at b k few =
+      let b_is : (256 N.* b N.+ k) N./ 256 ≡ b = omega only few in
+      let k_is : (256 N.* b N.+ k) % 256 ≡ k = omega only few in
+      λ i. let at = b_is i N.* 144 in let k = k_is i in
+        abs (value (F4.d w at) * nat (F4.scale w at (k N./ 32)) * nat (F4.quant w at k))
+        + abs (value (F4.dmin w at) * nat (F4.min_of w at (k N./ 32)))
+
+  pub same_dot : dot xs ys ≡ total (λ i. weight4 w i * decoded ys i) (256 N.* length ys)
+  same_dot =
+      row_is block_dot (λ b. total (λ k. weight4 w (256 N.* b N.+ k) * decoded ys (256 N.* b N.+ k)) 256) xs ys same
+        (λ b x y p q. total-ext _ _ 256 λ k few i.
+          (same_weight w (b N.* 144) x (hold b x p) k few ∙ sym (weight_at b k few)) i * sym (decoded_at ys b k y few q) i)
+      ∙ ap (total _) same ∙ sym (by_block (λ i. weight4 w i * decoded ys i) (length ys))
+
+  pub size_small : Each HasSums ys → size xs ys ≤ total (λ i. mass4 w i * abs (decoded ys i)) (256 N.* length ys)
+  size_small sums =
+      ≤_trans _ _ _
+        (row_small block_size (λ b. total (λ k. mass4 w (256 N.* b N.+ k) * abs (decoded ys (256 N.* b N.+ k))) 256) xs ys same
+          λ b x y p q. ≤_trans _ _ _ (block_size_small w (b N.* 144) x (hold b x p) y (sums b y q))
+            (of_eq (total-ext _ _ 256 λ k few i. sym (mass_at b k few) i * abs (sym (decoded_at ys b k y few q) i))))
+        (of_eq (ap (total _) same ∙ sym (by_block (λ i. mass4 w i * abs (decoded ys i)) (length ys))))
+
+  -- What `vec_dot_q4` promises of the structs, said of the bytes.
+  pub of_bytes : (r : Float) → Each HasSums ys → IsDot xs ys r → IsNearQuantized4 w ys r
+  of_bytes r sums (fine, near) = (fine,
+      let near' : abs (val r - total (λ i. weight4 w i * decoded ys i) (256 N.* length ys)) ≤ gamma (length ys N.+ 4) * size xs ys + tiny (length ys) =
+        subst (λ (n : ℕ). abs (val r - total (λ i. weight4 w i * decoded ys i) (256 N.* length ys)) ≤ gamma (n N.+ 4) * size xs ys + tiny n) same
+          (subst (λ e. abs (val r - e) ≤ gamma (length xs N.+ 4) * size xs ys + tiny (length xs)) same_dot near) in
+      lin (near' & gamma_nonneg (length ys N.+ 4) ✕ size_small sums) (reify atom) unfold follows in tt)
+
+-- ---- What the dot product asks of the weights
+
+half_fits : (x : Float) (h : ℕ) → N.◌<◌ (exponent h) 31 → RattleFloats.Value.HasVal x (value h) → IsAtMost 16 x
+half_fits x h few (fine, is) =
+    (fine, ≤_trans _ _ _ (of_eq (ap abs is)) (≤_trans _ _ _ (value_bound h few) (nat_mono 65504 (2 ^ 16) omega)))
+
+pub weights_fit : (w : List ℕ) (xs : List BlockQ4K) → length w ≡ 144 N.* length xs → F4.AllFinite w → AllHold4 w xs → Each IsWeights xs
+weights_fit w xs size finite hold b x p =
+    let (d, dmin) = finite b (omega only (size, at_bound xs b p)) in
+    let it = hold b x p in
+    (half_fits x.d _ d it.d, half_fits x.dmin _ dmin it.dmin)
+
+pub mass_nonneg : (w : List ℕ) (i : ℕ) → 𝟘 ≤ mass4 w i
+mass_nonneg w i = lin (nonneg (value (F4.d w (i N./ 256 N.* 144)) * nat (F4.scale w (i N./ 256 N.* 144) (i % 256 N./ 32)) * nat (F4.quant w (i N./ 256 N.* 144) (i % 256)))
+    & nonneg (value (F4.dmin w (i N./ 256 N.* 144)) * nat (F4.min_of w (i N./ 256 N.* 144) (i % 256 N./ 32)))) (reify atom) unfold follows in tt

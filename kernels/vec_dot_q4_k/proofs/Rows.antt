@@ -1,0 +1,84 @@
+-- The loop over blocks: what one turn keeps, and what the end gives.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.vec_dot_q4_k.crate.proofs.Dots use dot_split, mins_part, quants_part, row-next, size_split
+from Rattle.vec_dot_q4_k.crate.proofs.Real use State, added, finished, limit, most, part_small, product_is, started, subtracted
+from Rattle.vec_dot_q4_k.specs use
+    Each, HasSums, IsActivations, IsAtMost, IsDot, IsNear, IsProduct, IsSmall, IsWeights, dot, gamma, mins_sum,
+    quants_sum, row, size, tiny
+from Rattle.vec_dot_q4_k.types use BlockQ4K, BlockQ8K
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Value use IsFinite, val
+from RattleFloats.Ieee use Float, add, binary32, fin, is_nan, mul, nan, inf, of_int, sub
+from RattleIntegers.Integer use ℤ
+from native.List use get_elem?, length, take, take-length
+from reals.Rational.Rat use abs, neg, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌
+from std.Bool use false
+from std.List use List, []
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub not_nan : (x : Float) → IsFinite x → is_nan x ≡ false
+not_nan (fin _ _ _) _ = refl
+not_nan (inf _) h = absurd h
+not_nan (nan _ _ _) h = absurd h
+
+mod _ (xs : List BlockQ4K) (ys : List BlockQ8K) where
+  abbrev pub Quants : ℕ → Float → Type 0
+  Quants i s =
+      State (length xs) i (row quants_part (take i xs) (take i ys)) (row (λ x y. abs (quants_part x y)) (take i xs) (take i ys)) s
+
+  abbrev pub Mins : ℕ → Float → Type 0
+  Mins i s =
+      State (length xs) i (neg (row mins_part (take i xs) (take i ys))) (row (λ x y. abs (mins_part x y)) (take i xs) (take i ys)) s
+
+  pub begun : (s : Float) → IsFinite s → val s ≡ 𝟘 → Quants 0 s × Mins 0 s
+  begun s f z =
+      let zero_is : neg 𝟘 ≡ 𝟘 = ring (reify atom) unfold alike in tt in
+      (started (length xs) s f z, subst (λ e. State (length xs) 0 e 𝟘 s) (sym zero_is) (started (length xs) s f z))
+
+  mod _ (same : length xs ≡ length ys) (few : N.◌≤◌ (length xs) limit) (i : ℕ) (inside : N.◌<◌ i (length xs))
+      (x : BlockQ4K) (y : BlockQ8K) (xi : get_elem? xs i ≡ some x) (yi : get_elem? ys i ≡ some y)
+      (fx : IsWeights x) (fy : IsActivations y) (s p : Float) where
+    pub quants_next : (z : ℤ) → z ≡ quants_sum x.scales x.qs y.qs → IsSmall z → IsProduct x.d y.d z p → Quants i s
+        → Quants (i N.+ 1) (add binary32 s p)
+    quants_next z is small near st =
+        let near' = subst (λ z. IsProduct x.d y.d z p) is near in
+        let small' = part_small x.d y.d _ fx.0 fy.0 (subst IsSmall is small) in
+        let it = added (length xs) i _ _ s p (quants_part x y) few inside st near'.0 small' near'.1 in
+        subst (λ e. State (length xs) (i N.+ 1) e (row (λ x y. abs (quants_part x y)) (take (i N.+ 1) xs) (take (i N.+ 1) ys)) (add binary32 s p))
+          (sym (row-next quants_part xs ys i x y same xi yi))
+          (subst (λ a. State (length xs) (i N.+ 1) (row quants_part (take i xs) (take i ys) + quants_part x y) a (add binary32 s p))
+            (sym (row-next (λ x y. abs (quants_part x y)) xs ys i x y same xi yi)) it)
+
+    pub mins_next : (z : ℤ) → z ≡ mins_sum x.scales y.bsums → IsSmall z → IsProduct x.dmin y.d z p → Mins i s
+        → Mins (i N.+ 1) (sub binary32 s p)
+    mins_next z is small near st =
+        let near' = subst (λ z. IsProduct x.dmin y.d z p) is near in
+        let small' = part_small x.dmin y.d _ fx.1 fy.0 (subst IsSmall is small) in
+        let it = subtracted (length xs) i _ _ s p (mins_part x y) few inside st near'.0 small' near'.1 in
+        subst (λ e. State (length xs) (i N.+ 1) e (row (λ x y. abs (mins_part x y)) (take (i N.+ 1) xs) (take (i N.+ 1) ys)) (sub binary32 s p))
+          (minus (row mins_part (take i xs) (take i ys)) (mins_part x y) ∙ ap neg (sym (row-next mins_part xs ys i x y same xi yi)))
+          (subst (λ a. State (length xs) (i N.+ 1) (neg (row mins_part (take i xs) (take i ys)) - mins_part x y) a (sub binary32 s p))
+            (sym (row-next (λ x y. abs (mins_part x y)) xs ys i x y same xi yi)) it)
+      where
+        minus : (a b : ℚ) → neg a - b ≡ neg (a + b)
+        minus a b = ring (reify atom) unfold alike in tt
+
+  pub ended : (s t : Float) (i : ℕ) → length xs ≡ length ys → N.◌≤◌ (length xs) limit → Each IsActivations ys
+      → N.◌≤◌ i (length xs) → N.◌≤◌ (length xs) i → Quants i s → Mins i t → IsDot xs ys (add binary32 t s)
+  ended s t i same few fine low high q m =
+      let all : i ≡ length xs = omega in
+      let tx : take i xs ≡ xs = ap (λ (k : ℕ). take k xs) all ∙ take-length xs in
+      let ty : take i ys ≡ ys = ap (λ (k : ℕ). take k ys) (all ∙ same) ∙ take-length ys in
+      let q' : State (length xs) (length xs) (row quants_part xs ys) (row (λ x y. abs (quants_part x y)) xs ys) s =
+        subst (λ (z : ℕ × List BlockQ4K × List BlockQ8K). State (length xs) z.0 (row quants_part z.1 z.2) (row (λ x y. abs (quants_part x y)) z.1 z.2) s)
+          {x = (i, take i xs, take i ys)} {y = (length xs, xs, ys)} (λ j. (all j, tx j, ty j)) q in
+      let m' : State (length xs) (length xs) (neg (row mins_part xs ys)) (row (λ x y. abs (mins_part x y)) xs ys) t =
+        subst (λ (z : ℕ × List BlockQ4K × List BlockQ8K). State (length xs) z.0 (neg (row mins_part z.1 z.2)) (row (λ x y. abs (mins_part x y)) z.1 z.2) t)
+          {x = (i, take i xs, take i ys)} {y = (length xs, xs, ys)} (λ j. (all j, tx j, ty j)) m in
+      let it = finished (length xs) _ _ _ _ t s few m' q' in
+      subst (λ e. IsNear (gamma (length xs N.+ 4) * size xs ys + tiny (length xs)) e (add binary32 t s))
+        (sym (dot_split xs ys (λ j y e. (fine j y e).1)))
+        (subst (λ a. IsNear (gamma (length xs N.+ 4) * a + tiny (length xs)) (row quants_part xs ys + neg (row mins_part xs ys)) (add binary32 t s))
+          (sym (size_split xs ys)) it)

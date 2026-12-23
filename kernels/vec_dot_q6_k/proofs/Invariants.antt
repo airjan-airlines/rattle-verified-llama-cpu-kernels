@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.vec_dot_q6_k.crate.given use quants_sum-given, vec_dot-given
+from Rattle.vec_dot_q6_k.crate.proofs.Rows use Kept
+from Rattle.vec_dot_q6_k.specs use quant, scale, sum
+from RattleIntegers.Integer use difference, magnitude, pos, ◌*ℤ◌
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub quants_sum {𝓁} : quants_sum-given {𝓁, _}
+quants_sum = record {
+  loop-i = λ now.
+      now.i ≤ 256
+      × (now.sum
+        ≡ sum (λ i. scale now.scales.now i
+            *ℤ (difference (quant now.ql.now now.qh.now i) 32 *ℤ get_or now.q8.now i (pos 0))) now.i)
+      × (magnitude now.sum ≤ now.i * 524288);
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub vec_dot {𝓁} : vec_dot-given {𝓁, _}
+vec_dot = record {
+  loop-i = λ now. now.i ≤ length now.x.now × Kept now.x.now now.y.now now.i now.sums;
+  loop-i-measure = λ now. length now.x - now.i;
+}

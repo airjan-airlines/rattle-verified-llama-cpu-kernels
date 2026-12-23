@@ -1,0 +1,86 @@
+-- The contract of a block, from those of its parts.
+from Prim.Native.Nat use suc, ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.quantize_q8_k.crate.proofs.Floats use IsReciprocal, IsScale
+from Rattle.quantize_q8_k.crate.proofs.Math use
+    N_lt, Near, decode, down as down_side, nonneg, of_eq, scaled, size-mul, up as up_side
+from Rattle.quantize_q8_k.specs use
+    AllComputed, AllFinite, AllInRange, AllNear, AllSmall, AllWithin, AreSums, At, Decodes, InRange, IsFirst,
+    IsFlushed, IsNear, IsQuantized, IsScaled, bound, computed_d, computed_scale, int, reach, slack, tiny, usual, usual_bound
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Float use Float
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ
+use native.Nat as NL
+from native.List use get_elem?, length
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌≤◌
+use reals.Rational.RatLaws as QL
+from reals.Rational.RatLaws use ℚ_algebra, ≤_trans
+use reals.Solver.Order as Ord
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from std.List use List
+from std.Logic use inr
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+size_int : (q : ℤ) → InRange q → abs (int q) ≤ nat 127
+size_int (pos n) h =
+    ≤_trans _ _ _ (of_eq (Ord.abs_of_nonneg ℚ_algebra _ (QL.//_nonneg n 1))) (QL.nat_mono n 127 h)
+size_int (negsuc n) h =
+    ≤_trans _ _ _ (of_eq (Ord.abs-neg ℚ_algebra _ ∙ Ord.abs_of_nonneg ℚ_algebra _ (QL.//_nonneg (suc n) 1)))
+      (QL.nat_mono (suc n) 127 h)
+
+-- An integer within less than 1 of -127 is -127.
+is_lowest : (q : ℤ) (w : ℚ) → Near slack (int q) w → Near (1 // (2 ^ 24) * nat 127) w (neg (nat 127)) → q ≡ negsuc 126
+is_lowest (pos n) w a b =
+    absurd (
+      lin (QL.//_nonneg n 1 & up_side (nat n - w) & a & up_side (w - neg (nat 127)) & b) (reify atom)
+        unfold follows in tt)
+is_lowest (negsuc n) w a b =
+    let low : nat (suc n) < nat 128 =
+      lin (down_side (int (negsuc n) - w) & a & down_side (w - neg (nat 127)) & b) (reify atom)
+        unfold follows in tt in
+    let high : nat 126 < nat (suc n) =
+      lin (up_side (int (negsuc n) - w) & a & up_side (w - neg (nat 127)) & b) (reify atom)
+        unfold follows in tt in
+    let l = N_lt _ _ low in
+    let h = N_lt _ _ high in
+    ap negsuc omega
+
+pub all_small : (x : List Float) (s p : Float) → AllWithin x p → IsScale s (val p) → AllSmall s x
+all_small x s p largest it i v at =
+    ≤_trans _ _ _ (of_eq (size-mul (val s) (val v)))
+      (lin (nonneg (val s) ✕ largest i v at & it.size) (reify atom) unfold follows in tt)
+
+decodes : (e c : ℚ) (x : List Float) (d s p : Float) (qs : List ℤ)
+    → IsScale s (val p) → 𝟘 ≤ c → Near e (val d * val s) 𝟙 → slack + nat 127 * e ≤ c * (𝟙 - e)
+    → AllInRange qs → AllNear s x qs → Decodes c x d qs
+decodes e c x d s p qs it C D fine range near i v q at_x at_q =
+    decode (val s) (val d) (val v) (int q) slack e c (lin it.low (reify atom) unfold follows in tt) C D
+      (near i v q at_x at_q) (size_int q (range i q at_q)) fine
+
+pub is_scaled : (x : List Float) (d s p : Float) (qs : List ℤ) (k : ℕ)
+    → length x ≡ length qs
+    → IsFirst x p k → AllWithin x p → tiny < abs (val p)
+    → IsScale s (val p) → IsReciprocal d (val s) → AllInRange qs → AllNear s x qs
+    → s ≡ computed_scale p → d ≡ computed_d p → AllComputed s x qs
+    → IsScaled x d qs k p
+is_scaled x d s p qs k same first largest h it back range near s_is d_is exact = record {
+  first = first;
+  largest = largest;
+  not_tiny = h;
+  lowest =
+      let (q, at) = has_some qs k (subst (λ n. N.◌<◌ k n) same (at_bound x k first.0)) in
+      at ∙ ap some (is_lowest q _ (near k p q first.0 at) it.near);
+  scale = scaled (val s) (val d) (val p) _ (1 // (2 ^ 24)) _ (lin it.low (reify atom) unfold follows in tt)
+      (QL.//_nonneg 1 _) back.near it.near (lin (QL.//_nonneg 1 1) (reify atom) unfold follows in tt);
+  decodes = decodes _ bound x d s p qs it (lin (QL.//_nonneg 1 1) (reify atom) unfold follows in tt) back.near
+      (lin (QL.//_nonneg 1 1) (reify atom) unfold follows in tt) range near;
+  decodes_usual = λ (large : usual ≤ abs (val p)).
+      let s_top : abs (val s) ≤ nat (2 ^ 126) =
+        lin (it.size & nonneg (val s) ✕ large) (reify atom) unfold follows in tt in
+      decodes _ usual_bound x d s p qs it (lin (QL.//_nonneg 1 1) (reify atom) unfold follows in tt) (back.near_usual s_top)
+        (lin (QL.//_nonneg 1 1) (reify atom) unfold follows in tt) range near;
+  exact_d = d_is;
+  exact_quants = subst (λ z. AllComputed z x qs) s_is exact;
+}

@@ -1,0 +1,164 @@
+-- Facts about the spec alone: that its precondition is met by all rows of finite halves, that it leaves one output,
+-- and what it refuses. The kernel's proof needs none of this, but for `same_bytes` in `main`.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌/◌, ◌≤◌
+from Rattle.dequantize_q6_k.crate.proofs.Pinned use pinned
+from Rattle.dequantize_q6_k.specs use AllFinite, Each, IsExactly, d, exact
+from Rattle.dequantize_q6_k.specs.Half use exponent, value
+from RattleFloats.Ieee use Float, binary32, fin, fits, inf, is_sign_negative, nan
+from RattleFloats.Proofs.FloatOps use val-zero
+from RattleFloats.Proofs.Fractions use //_same
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Support.Numbers use T, pow_pos
+from RattleFloats.Value use val
+from RattleIntegers.Integer use pos, ℤ
+from native.List use
+    get_elem?, get_or, get_or-append_right, get_or-replicate, get_or-append, length, length-append, length-replicate, replicate, take
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, ◌*◌, ◌-◌
+from reals.Rational.RatLaws use nat-add, nat_reflects
+from std.Bool use Bool, false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The precondition can be met: any number of blocks, each with any finite half and any other bytes
+
+pub block : (h : ℕ) → List ℕ → List ℕ
+block h rest = rest ++ [ h % 256, h / 256 ]
+
+pub no_blocks : AllFinite []
+no_blocks _ never = absurd (omega only never)
+
+pub more_blocks : (h : ℕ) (rest x : List ℕ)
+    → length rest ≡ 208 → exponent h < 31 → AllFinite x → AllFinite (block h rest ++ x)
+unfolding block
+more_blocks h rest x size h_fin others zero _ =
+    let end = [ h % 256, h / 256 ] in
+    let front = rest ++ end in
+    let full : length front ≡ 210 = omega only (length-append rest end, size) in
+    let there : (i n : ℕ) → n ≡ 208 + i → i < 2 → get_or (front ++ x) n 0 ≡ get_or end i 0 =
+      λ i n n_is few. get_or-append front x 0 n (omega only (full, few, n_is))
+        ∙ get_or-append_right rest end 0 n (omega only (size, n_is)) ∙ ap (λ m. get_or end m 0) (omega only (size, n_is)) in
+    let is : h ≡ d (front ++ x) (0 N.* 210) =
+      (let sum : h ≡ h % 256 + 256 N.* (h / 256) = omega in sum) ∙ ap₂ (λ (a b : ℕ). a + 256 N.* b) (sym (there 0 208 omega omega)) (sym (there 1 209 omega omega)) in
+    subst (λ n. exponent n < 31) is h_fin
+more_blocks h rest x size h_fin others (suc b) under =
+    let front = rest ++ [ h % 256, h / 256 ] in
+    let full : length front ≡ 210 = omega only (length-append rest [ h % 256, h / 256 ], size) in
+    let there : (i : ℕ) → get_or (front ++ x) (suc b N.* 210 + i) 0 ≡ get_or x (b N.* 210 + i) 0 =
+      λ i. get_or-append_right front x 0 (suc b N.* 210 + i) (omega only full) ∙ ap (λ n. get_or x n 0) (omega only full) in
+    subst (λ n. exponent n < 31) (λ i. sym (there 208) i + 256 N.* sym (there 209) i)
+      (others b (omega only (under, full, length-append front x)))
+
+-- A row of one repeated byte, as in `main`
+pub same_bytes : (n a : ℕ) → exponent (a + 256 N.* a) < 31 → AllFinite (replicate n a)
+same_bytes n a fine b under =
+    let size = length-replicate n a in
+    let at : (i : ℕ) → i < 210 → a ≡ get_or (replicate n a) (b N.* 210 + i) 0 =
+      λ i few. sym (get_or-replicate a 0 n (omega only (under, size, few))) in
+    subst (λ m. exponent m < 31) (λ i. at 208 omega i + 256 N.* at 209 omega i) fine
+
+-- ---- One output, up to the sign of a zero
+
+pub one_answer : (q : ℚ) (r s : Float) → T (fits binary32 r) → T (fits binary32 s) → IsExactly q r → IsExactly q s
+    → is_sign_negative r ≡ is_sign_negative s → r ≡ s
+one_answer q r s r_fits s_fits r_is s_is signs = pinned binary32 r s _ r_fits s_fits r_is s_is signs
+
+-- ---- What the spec refuses, for any row
+
+pub refuses_nan : (q : ℚ) (s t : Bool) (p : ℕ) → IsExactly q (nan s t p) → ⊥
+refuses_nan _ _ _ _ h = h.0
+
+pub refuses_infinity : (q : ℚ) (s : Bool) → IsExactly q (inf s) → ⊥
+refuses_infinity _ _ h = h.0
+
+-- A zero of either sign, where the exact number is not 0
+pub refuses_zero : (q : ℚ) (s : Bool) (e : ℤ) → ¬ (q ≡ 𝟘) → IsExactly q (fin s 0 e) → ⊥
+refuses_zero q s e other (_, is) = other (sym is ∙ val-zero s e)
+
+-- ---- And for one block: d = 1, and scales and quants that differ
+-- Low bits: 0x21, 0x43, and then 0x65. High bits: 0xE1 (1, 0, 2, 3), 0x1E (2, 3, 1, 0), and then 0x1B (3, 2, 1, 0).
+-- Scales: 3, -5 (251), and then 7.
+
+pub sample : List ℕ
+sample = [ 33, 67 ] ++ replicate 126 101 ++ [ 225, 30 ] ++ replicate 62 27 ++ [ 3, 251 ] ++ replicate 14 7 ++ [ 0, 60 ]
+
+pub sample_allowed : AllFinite sample
+unfolding sample replicate
+sample_allowed zero _ = omega
+sample_allowed (suc b) under = absurd (omega only under)
+
+one_is : value 15360 ≡ nat 1
+one_is = //_same _ _ _ _ (pow_pos 25) omega omega
+
+of_parts : (s q r : ℚ) → nat 1 * s * q ≡ r → value 15360 * s * q ≡ r
+of_parts s q r is = ap (λ a. a * s * q) one_is ∙ is
+
+-- low bits 1, high bits 1: 17 - 32 = -15, times 3
+pub number_0 : exact sample 0 ≡ neg (nat 45)
+unfolding sample replicate
+number_0 = of_parts _ _ _ (ring (reify atom) unfold alike in tt)
+
+-- 3 and 2: 35 - 32 = 3, times 3
+pub number_1 : exact sample 1 ≡ nat 9
+unfolding sample replicate
+number_1 = of_parts _ _ _ (ring (reify atom) unfold alike in tt)
+
+-- the negative scale -5; 5 and 3: 53 - 32 = 21
+pub number_16 : exact sample 16 ≡ neg (nat 105)
+unfolding sample replicate
+number_16 = of_parts _ _ _ (ring (reify atom) unfold alike in tt)
+
+-- the high halves of byte 0, and bits 4 and 5 of byte 128, with scale 7: 2 and 2: 34 - 32 = 2
+pub number_64 : exact sample 64 ≡ nat 14
+unfolding sample replicate
+number_64 = of_parts _ _ _ (ring (reify atom) unfold alike in tt)
+
+pub number_255 : exact sample 255 ≡ neg (nat 182)
+unfolding sample replicate
+number_255 = of_parts _ _ _ (ring (reify atom) unfold alike in tt)
+
+apart : (m n : ℕ) → m < n → nat m ≡ nat n → ⊥
+apart m n less same = omega only (less, nat_reflects n m (lin (same & same) (reify atom) unfold follows in tt))
+
+minus_apart : (m n : ℕ) → 0 < m + n → neg (nat m) ≡ nat n → ⊥
+minus_apart m n more same =
+    let none : nat (m + n) ≡ nat 0 = lin (nat-add m n & same) (reify atom) unfold follows in tt in
+    apart 0 (m + n) more (sym none)
+
+pub zero_out : Float
+zero_out = fin false 0 (pos 0)
+
+pub refuses_zeros : Each IsExactly sample (replicate 256 zero_out) → ⊥
+unfolding zero_out replicate
+refuses_zeros each =
+    refuses_zero _ false (pos 0) (λ none. minus_apart 45 0 omega (sym number_0 ∙ none)) (each 0 zero_out refl)
+
+-- A NaN, at any place of any output
+pub refuses_a_nan : (x : List ℕ) (y : List Float) (i : ℕ) (s t : Bool) (p : ℕ)
+    → get_elem? y i ≡ some (nan s t p) → Each IsExactly x y → ⊥
+refuses_a_nan x y i s t p at_nan each = (each i _ at_nan).0
+
+-- The last number of the sample left as the 0 that was there before
+pub refuses_unwritten_last : (y : List Float) → get_elem? y 255 ≡ some zero_out → Each IsExactly sample y → ⊥
+unfolding zero_out
+refuses_unwritten_last y last each =
+    refuses_zero _ false (pos 0) (λ none. minus_apart 182 0 omega (sym number_255 ∙ none)) (each 255 _ last)
+
+-- The clause `length` refuses an output that lacks its last number.
+pub refuses_shorter : (y after : List Float) → 0 < length y → length after ≡ length y → length after ≡ length (take (length y N.- 1) y) → ⊥
+refuses_shorter y after more same shorter =
+    omega only (more, same, shorter, native.List.length-take (length y N.- 1) y)
+
+-- At place 1, the right number for place 0 (the quant before), or 64 (another nibble, pair of bits and scale), or 16
+pub refuses_other_place : (y : List Float) (r : Float) → get_elem? y 1 ≡ some r → Each IsExactly sample y
+    → (IsExactly (exact sample 0) r → ⊥) × (IsExactly (exact sample 64) r → ⊥) × (IsExactly (exact sample 16) r → ⊥)
+refuses_other_place y r at_r each =
+    let is : val r ≡ nat 9 = (each 1 r at_r).1 ∙ number_1 in
+    (λ h. minus_apart 45 9 omega (sym (h.1 ∙ number_0) ∙ is),
+      λ h. apart 9 14 omega (sym is ∙ h.1 ∙ number_64),
+      λ h. minus_apart 105 9 omega (sym (h.1 ∙ number_16) ∙ is))
+
+-- What the spec leaves open: a zero may have either sign.
+pub either_zero : (s : Bool) (e : ℤ) → IsExactly 𝟘 (fin s 0 e)
+either_zero s e = (tt, val-zero s e)

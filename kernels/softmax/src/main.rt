@@ -1,0 +1,128 @@
+#![targets("x86_64-linux")]
+
+use core::num::casts::FloatCast;
+use core::num::MaybeNan;
+use core::ops::{Add, Mul};
+
+ghost { from Rattle.softmax.specs.Steps use IsLargest, IsPart, IsPower, Powers, Scaled, added, plus_zero };
+ghost { from RattleIeee.Float use canonicalize };
+
+/// llama.cpp's `ggml_vec_max_f32`, `MAX(max, x[i])` from -infinity on.
+#[total]
+pub fn largest(x: &[f32]) -> f32
+    ensures { IsLargest x.now result }
+{
+    let mut max = f32::NEG_INFINITY;
+    let mut i = 0;
+    while i < x.len() {
+        let v = x[i];
+        if !(max > v) {
+            max = v;
+        }
+        i += 1;
+    }
+    max
+}
+
+/// `exp(x - max)`. Upstream does this in `f32`. Here only the result is rounded to `f32`.
+#[total]
+pub fn power(x: f32, max: f32) -> f32
+    ensures { IsPower max x result }
+{
+    let wide: f64 = FloatCast::cast(x);
+    let top: f64 = FloatCast::cast(max);
+    let below = MaybeNan::<f64>::new(wide) - MaybeNan::<f64>::new(top);
+    let exact = f64::from_bits(below.to_bits()).exp();
+    FloatCast::cast(exact)
+}
+
+/// llama.cpp's `ggml_vec_soft_max_f32`: fills y with the powers, and gives their sum in `f64`.
+#[total]
+pub fn powers(y: &mut [f32], x: &[f32], max: f32) -> f64
+    requires { length y.old ≡ length x.now }
+    ensures each { Powers max x.now y.new }
+    ensures sum { canonicalize result ≡ added plus_zero y.new }
+{
+    let mut sum = MaybeNan::<f64>::new(0.0);
+    let mut i = 0;
+    while i < x.len() {
+        let v = power(x[i], max);
+        let wide: f64 = FloatCast::cast(v);
+        sum = sum + MaybeNan::<f64>::new(wide);
+        y[i] = v;
+        i += 1;
+    }
+    f64::from_bits(sum.to_bits())
+}
+
+/// `1 / sum`, rounded to `f32` as upstream's call of `ggml_vec_scale_f32` does.
+#[total]
+pub fn part(sum: f64) -> f32
+    ensures { IsPart sum result }
+{
+    let quotient = MaybeNan::<f64>::new(1.0) / MaybeNan::<f64>::new(sum);
+    let nearest: MaybeNan<f32> = FloatCast::cast(quotient);
+    f32::from_bits(nearest.to_bits())
+}
+
+/// llama.cpp's `ggml_vec_scale_f32`
+#[total]
+pub fn scale(y: &mut [f32], v: f32)
+    ensures { Scaled v y.old y.new }
+{
+    for i in 0..y.len() {
+        y[i] = y[i].mul(v);
+    }
+}
+
+/// The softmax of one row, as in llama.cpp's `ggml_compute_forward_soft_max_f32`. Masked entries are -infinity.
+#[total]
+pub fn softmax(y: &mut [f32], x: &[f32])
+    requires { length y.old ≡ length x.now }
+    ensures near { specs.IsSoftmax x.now y.new }
+    ensures one { specs.SumsToOne x.now y.new }
+    ensures nan { specs.GivesNans x.now y.new }
+{
+    let max = largest(x);
+    let sum = powers(y, x, max);
+    let v = part(sum);
+    scale(y, v);
+}
+
+/// `x[i] * scale + mask[i]`: the row that upstream's operator takes the softmax of, with no ALiBi bias.
+#[total]
+pub fn scores(w: &mut [f32], x: &[f32], mask: &[f32], scale: f32)
+    requires { (length w.old ≡ length x.now) × (length mask.now ≡ length x.now) }
+    ensures { specs.AreScores x.now mask.now scale w.new }
+{
+    let mut i = 0;
+    while i < x.len() {
+        w[i] = x[i].mul(scale).add(mask[i]);
+        i += 1;
+    }
+}
+
+/// One row of llama.cpp's `ggml_compute_forward_soft_max_f32` with a mask and a scale. `w` is its scratch buffer.
+#[total]
+pub fn softmax_masked(y: &mut [f32], w: &mut [f32], x: &[f32], mask: &[f32], scale: f32)
+    requires {
+        (length y.old ≡ length x.now) × (length w.old ≡ length x.now) × (length mask.now ≡ length x.now)
+    }
+    ensures scores { specs.AreScores x.now mask.now scale w.new }
+    ensures near { specs.IsSoftmax w.new y.new }
+    ensures one { specs.SumsToOne w.new y.new }
+    ensures nan { specs.GivesNans w.new y.new }
+{
+    scores(w, x, mask, scale);
+    softmax(y, w);
+}
+
+#[total]
+fn main() {
+    let x: [f32; 4] = [1.0, -2.5, f32::NEG_INFINITY, 0.0];
+    let mut y: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
+    softmax(&mut y, &x);
+    let mask: [f32; 4] = [0.0, 0.0, f32::NEG_INFINITY, 0.0];
+    let mut w: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
+    softmax_masked(&mut y, &mut w, &x, &mask, 0.125);
+}

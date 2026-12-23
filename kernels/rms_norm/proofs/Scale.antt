@@ -1,0 +1,229 @@
+-- From a float r near R to a float c near 1 / √R: `sqrt`, then `1 / ..`, in either format.
+--
+-- L and H bound the root from below and above, Z bounds its inverse, and H' ≤ 1 / H.
+from Prim.Native.Nat use ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.rms_norm.crate.proofs.Roots use Off, root_quotient
+from Rattle.rms_norm.crate.proofs.Sums use Off as OffQ, fl_off
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, Format, binary64, fin
+from RattleFloats.Ordered use root_slack
+from RattleFloats.Proofs.FloatOps use InRange, div_val, root_nonneg, root_squares, root_to_round_near, sqrt_val
+from RattleFloats.Proofs.Real use rat-add, rat-mul, rat_mono, rat_nonneg, rat_pos, rat_reflects, ℝ_algebra
+from RattleFloats.Proofs.Rounding use fl_nonneg
+use RattleFloats.Rounds as Rd
+from RattleFloats.Rounds use real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, fl, root, root_to_round, underflow_error, unit_error, val
+from native.Rat use mul-inv_of_pos
+from reals.Analysis.Sqrt use inv_sqrt, inv_sqrt-mul-sqrt, sqrt, sqrt-mul-sqrt_of_nonneg, sqrt-pos, sqrt_nonneg
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Field.FieldLaws use rat-pos
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use inv, nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra
+use reals.Solver.Linear as Linear
+use reals.Solver.Order as Ord
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+pub cast_off : (e a b : ℚ) → OffQ e a b → Off (rat e) (rat a) (rat b)
+cast_off e a b h =
+    (subst (λ t. rat a ≤ t) (rat-add b e) (rat_mono _ _ h.0),
+      subst (λ t. rat b ≤ t) (rat-add a e) (rat_mono _ _ h.1))
+
+-- What the numbers have to satisfy, all of it plain arithmetic
+abbrev pub Room : (f : Format) (κ q L H H' Z : ℚ) → Type 0
+Room f κ q L H H' Z =
+    (Q.◌≤◌ Q.𝟘 κ) × (Q.◌≤◌ κ (1 // 1024)) × (Q.◌*◌ κ κ ≡ q) × (Q.◌≤◌ (unit_error f) κ)
+    × (Q.◌<◌ Q.𝟘 L) × (Q.◌<◌ Q.𝟘 H) × (Q.◌≤◌ Q.𝟘 H') × (Q.◌≤◌ (Q.◌*◌ H H') Q.𝟙) × (Q.◌≤◌ (nat 4) (Q.◌*◌ Z L))
+    × (Q.◌≤◌ (Q.◌*◌ (nat 4) root_slack) L) × (Q.◌≤◌ (Q.◌*◌ (nat 4) (underflow_error f)) L)
+    × (Q.◌≤◌ root_slack H)
+    × (Q.◌≤◌ (Q.◌+◌ (Q.◌+◌ root_slack root_slack) (underflow_error f)) (Q.◌*◌ q L))
+    × (Q.◌≤◌ (underflow_error f) (Q.◌*◌ q H'))
+    × ((t : ℚ) → Q.◌≤◌ Q.𝟘 t → Q.◌≤◌ t (Q.◌+◌ H H) → InRange f t)
+    × ((t : ℚ) → Q.◌≤◌ Q.𝟘 t → Q.◌≤◌ t Z → InRange f t)
+
+mod _ (f : Format) (κ q L H H' Z : ℚ) (room : Room f κ q L H H' Z) (one : Float) (one_is : HasVal one Q.𝟙) where
+  -- The root and its rounding, in ℚ
+  root_steps : (r : Float)
+      → IsFinite r
+      → Q.◌≤◌ (Q.◌*◌ L L) (val r)
+      → Q.◌≤◌ (val r) (Q.◌*◌ H H)
+      → HasVal (F.sqrt f r) (fl f (root_to_round (val r)))
+        × OffQ (Q.◌+◌ (Q.◌*◌ (unit_error f) (root_to_round (val r))) (underflow_error f)) (fl f (root_to_round (val r))) (root_to_round (val r))
+        × Q.◌≤◌ L (Q.◌*◌ (nat 4) (fl f (root_to_round (val r))))
+  root_steps r own low high =
+      let (_, κ_small, _, v_small, Lp, Hp, _, _, _, σ_small, η_small, σH, _, _, range, _) = room in
+      let ρ₀ = root_nonneg (val r) in
+      let r₀ : Q.◌≤◌ Q.𝟘 (val r) = above L (val r) low in
+      let (under, over) = root_squares (val r) r₀ in
+      let (more, less) = root_to_round_near (val r) in
+      let top : Q.◌≤◌ (root (val r)) H = Ord.≤_of_squares ℚ_algebra _ _ (weak H Hp) (S.lin (under S.& high) (reify atom) unfold follows in tt) in
+      let g₀ : Q.◌≤◌ Q.𝟘 (root_to_round (val r)) = S.lin (ρ₀ S.& more) (reify atom) unfold follows in tt in
+      let bottom : Q.◌≤◌ L (Q.◌+◌ (root (val r)) root_slack) =
+        Ord.≤_of_squares ℚ_algebra _ _ (S.lin (ρ₀ S.& more S.& less) (reify atom) unfold follows in tt)
+          (S.lin (over S.& low) (reify atom) unfold follows in tt) in
+      let ok = range (root_to_round (val r)) g₀ (S.lin (less S.& top S.& σH) (reify atom) unfold follows in tt) in
+      let off = fl_off f _ g₀ in
+      (sqrt_val f r own r₀ ok, off, go _ _ _ _ _ _ (weak L Lp) κ_small v_small σ_small η_small bottom more g₀ off.1)
+    where
+      weak : (x : ℚ) → Q.◌<◌ Q.𝟘 x → Q.◌≤◌ Q.𝟘 x
+      weak x h = S.lin h (reify atom) unfold follows in tt
+
+      above : (L r : ℚ) → Q.◌≤◌ (Q.◌*◌ L L) r → Q.◌≤◌ Q.𝟘 r
+      above L r h = S.lin (h S.& Linear.square_nonneg ℚ_algebra L) (reify atom) unfold follows in tt
+
+      go : (L κ v g₀ g ρ : ℚ) {σ η : ℚ}
+          → Q.◌≤◌ Q.𝟘 L
+          → Q.◌≤◌ κ (1 // 1024)
+          → Q.◌≤◌ v κ
+          → Q.◌≤◌ (Q.◌*◌ (nat 4) σ) L
+          → Q.◌≤◌ (Q.◌*◌ (nat 4) η) L
+          → Q.◌≤◌ L (Q.◌+◌ ρ σ)
+          → Q.◌≤◌ ρ g₀
+          → Q.◌≤◌ Q.𝟘 g₀
+          → Q.◌≤◌ g₀ (Q.◌+◌ g (Q.◌+◌ (Q.◌*◌ v g₀) η))
+          → Q.◌≤◌ L (Q.◌*◌ (nat 4) g)
+      go L κ v g₀ g ρ l k vk s e b m G o =
+          let small : Q.◌≤◌ v (1 // 1024) = S.lin (k S.& vk) (reify atom) unfold follows in tt in
+          S.lin (l S.& s S.& e S.& b S.& m S.& o S.& small S.✕ G) (reify atom) unfold follows in tt
+
+  pub scale_near : (r : Float) (R d : ℚ)
+      → IsFinite r
+      → Q.◌≤◌ (Q.◌+◌ (Q.◌*◌ L L) (Q.◌*◌ L L)) R
+      → Q.◌≤◌ (Q.◌+◌ R R) (Q.◌*◌ H H)
+      → Q.◌≤◌ Q.𝟘 d
+      → Q.◌≤◌ d κ
+      → OffQ (Q.◌*◌ (Q.◌+◌ d d) R) (val r) R
+      → IsFinite (F.div f one (F.sqrt f r))
+        × Off ((rat d + rat (unit_error f) + rat (unit_error f) + rat (30 // 1) * rat q) * inv_sqrt R)
+            (real (F.div f one (F.sqrt f r))) (inv_sqrt R)
+  scale_near r R d own low high D D' off =
+      let (K, κ_small, sq, v_small, Lp, Hp, H'₀, HH, ZL, σ_small, η_small, σH, abs_s, abs_i, range, rangeZ) = room in
+      let L₀ : Q.◌≤◌ Q.𝟘 L = S.lin Lp (reify atom) unfold follows in tt in
+      let R₀ : Q.◌<◌ Q.𝟘 R = positive L R Lp low in
+      let κ' = S.lin (κ_small S.& D') (reify atom) unfold follows in tt in
+      let r_low = near_low L R d (val r) low D κ' off.1 (weak R R₀) in
+      let r_high = near_high H R d (val r) high D κ' off.0 (weak R R₀) in
+      let (root_is, root_near, bottom) = root_steps r own r_low r_high in
+      let g : ℚ = fl f (root_to_round (val r)) in
+      let g₊ : Q.◌<◌ Q.𝟘 g = S.lin (Lp S.& bottom) (reify atom) unfold follows in tt in
+      let z : ℚ = Q.◌*◌ Q.𝟙 (inv (val (F.sqrt f r))) in
+      let v₊ : Q.◌<◌ Q.𝟘 (val (F.sqrt f r)) = subst (λ t. Q.◌<◌ Q.𝟘 t) (sym root_is.1) g₊ in
+      let some : ¬ (val (F.sqrt f r) ≡ Q.𝟘) = λ e. S.lin (v₊ S.& e) (reify atom) unfold follows in tt in
+      let zg : Q.◌*◌ z g ≡ Q.𝟙 =
+        ap (λ t. Q.◌*◌ z t) (sym root_is.1) ∙ times _ _ (mul-inv_of_pos _ v₊) in
+      let z₀ : Q.◌≤◌ Q.𝟘 z = Ord.mul_cancel ℚ_algebra _ _ g g₊ (S.lin zg (reify atom) unfold follows in tt) in
+      let z₁ : Q.◌≤◌ z Z = Ord.mul_cancel ℚ_algebra _ _ L Lp (small_z z g L Z zg bottom z₀ ZL) in
+      let same : Q.◌/◌ (val one) (val (F.sqrt f r)) ≡ z = ap (λ t. Q.◌*◌ t (inv (val (F.sqrt f r)))) one_is.1 in
+      let result : HasVal (F.div f one (F.sqrt f r)) (fl f z) =
+        subst (λ t. HasVal (F.div f one (F.sqrt f r)) (fl f t)) same
+          (div_val f one (F.sqrt f r) one_is.0 root_is.0 some
+            (subst (InRange f) (sym same) (rangeZ z z₀ z₁))) in
+      let s = sqrt (rat R) in
+      let i = inv_sqrt R in
+      let s₀ = sqrt_nonneg (rat R) in
+      let is : i * s ≡ 𝟙 = inv_sqrt-mul-sqrt R R₀ in
+      let ss : s * s ≡ rat R = sqrt-mul-sqrt_of_nonneg (rat R) (rat_nonneg R (weak R R₀)) in
+      let sL : rat L ≤ s = Ord.≤_of_squares ℝ_algebra _ _ s₀ (
+        lin (rat_mono _ _ low & of_≡ (rat-add (Q.◌*◌ L L) (Q.◌*◌ L L)) & of_≡ (rat-mul L L) & of_≡ ss
+          & Linear.square_nonneg ℝ_algebra (rat L)) (reify atom) unfold follows in tt) in
+      let sH : s ≤ rat H = Ord.≤_of_squares ℝ_algebra _ _ (rat_nonneg H (weak H Hp)) (
+        lin (rat_mono _ _ high & of_≡ (rat-add R R) & of_≡ (rat-mul H H) & of_≡ ss & rat_nonneg R (weak R R₀))
+          (reify atom) unfold follows in tt) in
+      let s₊ : ¬ (s ≤ 𝟘) = λ h. rat_pos L Lp (lin (sL & h) (reify atom) unfold follows in tt) in
+      let i₀ : 𝟘 ≤ i = Ord.mul_cancel ℝ_algebra _ _ s s₊ (at_least i s is) in
+      let iH : rat H' ≤ i = Ord.mul_cancel ℝ_algebra _ _ s s₊ (at_most i s (rat H) (rat H') is sH (rat_nonneg H' H'₀) (subst (λ t. t ≤ 𝟙) (rat-mul H H') (rat_mono _ _ HH))) in
+      let q₀ : Q.◌≤◌ Q.𝟘 q = S.lin (sq S.& Linear.square_nonneg ℚ_algebra κ) (reify atom) unfold follows in tt in
+      let (under, over) = root_squares (val r) (weak' (val r) L r_low) in
+      let (more, less) = root_to_round_near (val r) in
+      let c = F.div f one (F.sqrt f r) in
+      let v = rat (unit_error f) in
+      let η = rat (underflow_error f) in
+      let abs_s' : rat root_slack + rat root_slack + η ≤ rat q * rat L =
+        subst₂ ◌≤◌ (rat-add _ _ ∙ ap (λ t. t + η) (rat-add _ _)) (rat-mul _ _) (rat_mono _ _ abs_s) in
+      let abs_i' : η ≤ rat q * rat H' = subst (λ t. η ≤ t) (rat-mul _ _) (rat_mono _ _ abs_i) in
+      let off' : Off ((rat d + rat d) * (s * s)) (val' r) (s * s) =
+        subst (λ t. Off ((rat d + rat d) * t) (val' r) t) (sym ss)
+          (subst (λ t. Off t (val' r) (rat R)) (rat-mul _ _ ∙ ap (λ t. t * rat R) (rat-add d d)) (cast_off _ _ _ off)) in
+      let root_near' : Off (v * rat (root_to_round (val r)) + η) (rat g) (rat (root_to_round (val r))) =
+        subst (λ t. Off t (rat g) (rat (root_to_round (val r)))) (affine _ _ _) (cast_off _ _ _ root_near) in
+      let rc : Off (v * rat z + η) (real c) (rat z) =
+        subst (λ t. Off (v * rat z + η) (rat t) (rat z)) (sym result.1)
+          (subst (λ t. Off t (rat (fl f z)) (rat z)) (affine _ _ _) (cast_off _ _ _ (fl_off f z z₀))) in
+      let under' : rat (root (val r)) * rat (root (val r)) ≤ val' r =
+        subst (λ t. t ≤ val' r) (rat-mul _ _) (rat_mono _ _ under) in
+      let over' : val' r ≤ (rat (root (val r)) + rat root_slack) * (rat (root (val r)) + rat root_slack) =
+        subst (λ t. val' r ≤ t) (rat-mul _ _ ∙ ap (λ t. t * t) (rat-add _ _)) (rat_mono _ _ over) in
+      let less' : rat (root_to_round (val r)) ≤ rat (root (val r)) + rat root_slack =
+        subst (λ t. rat (root_to_round (val r)) ≤ t) (rat-add _ _) (rat_mono _ _ less) in
+      let g₊' : ¬ (rat g ≤ 𝟘) = rat_pos g g₊ in
+      let zg' : rat z * rat g ≡ 𝟙 = sym (rat-mul z g) ∙ ap rat zg in
+      let sq' : rat κ * rat κ ≡ rat q = sym (rat-mul κ κ) ∙ ap rat sq in
+      (result.0,
+        root_quotient (rat κ) (rat q) (rat d) v η (rat root_slack) (val' r) s i (rat (root (val r)))
+          (rat (root_to_round (val r))) (rat g) (rat z) (real c)
+          (rat_nonneg _ K, rat_mono _ _ κ_small, sq')
+          (rat_nonneg _ D, rat_mono _ _ D')
+          (rat_nonneg _ (//_nonneg 1 _), rat_mono _ _ v_small)
+          (rat_nonneg _ (//_nonneg 1 _), rat_nonneg _ (//_nonneg 1 _),
+            widen_by _ _ _ _ abs_s' (rat_nonneg q q₀) sL, widen_by _ _ _ _ abs_i' (rat_nonneg q q₀) iH)
+          (s₀, s₊, i₀, is) off' (rat_nonneg _ (root_nonneg (val r))) (under', over') (rat_mono _ _ more, less')
+          root_near' g₊' zg' rc)
+    where
+      val' : Float → ℝ
+      val' r = rat (val r)
+
+      at_least : (i s : ℝ) → i * s ≡ 𝟙 → 𝟘 * s ≤ i * s
+      at_least i s e = lin (of_≡ e) (reify atom) unfold follows in tt
+
+      at_most : (i s H H' : ℝ) → i * s ≡ 𝟙 → s ≤ H → 𝟘 ≤ H' → H * H' ≤ 𝟙 → H' * s ≤ i * s
+      at_most i s H H' e h H₀ k = lin (of_≡ e & h ✕ H₀ & k) (reify atom) unfold follows in tt
+
+      widen_by : (a q x y : ℝ) → a ≤ q * x → 𝟘 ≤ q → x ≤ y → a ≤ q * y
+      widen_by a q x y h Q₀ k = lin (h & Q₀ ✕ k) (reify atom) unfold follows in tt
+
+      affine : (a b c : ℚ) → rat {R = ℝ} (Q.◌+◌ (Q.◌*◌ a b) c) ≡ rat a * rat b + rat c
+      affine a b c = rat-add _ _ ∙ ap (λ t. t + rat c) (rat-mul a b)
+
+      weak : (x : ℚ) → Q.◌<◌ Q.𝟘 x → Q.◌≤◌ Q.𝟘 x
+      weak x h = S.lin h (reify atom) unfold follows in tt
+
+      weak' : (r L : ℚ) → Q.◌≤◌ (Q.◌*◌ L L) r → Q.◌≤◌ Q.𝟘 r
+      weak' r L h = S.lin (h S.& Linear.square_nonneg ℚ_algebra L) (reify atom) unfold follows in tt
+
+      positive : (L R : ℚ) → Q.◌<◌ Q.𝟘 L → Q.◌≤◌ (Q.◌+◌ (Q.◌*◌ L L) (Q.◌*◌ L L)) R → Q.◌<◌ Q.𝟘 R
+      positive L R h k = S.lin (h S.✕ h S.& k) (reify atom) unfold follows in tt
+
+      near_low : (L R d r : ℚ)
+          → Q.◌≤◌ (Q.◌+◌ (Q.◌*◌ L L) (Q.◌*◌ L L)) R
+          → Q.◌≤◌ Q.𝟘 d
+          → Q.◌≤◌ d (1 // 1024)
+          → Q.◌≤◌ R (Q.◌+◌ r (Q.◌*◌ (Q.◌+◌ d d) R))
+          → Q.◌≤◌ Q.𝟘 R
+          → Q.◌≤◌ (Q.◌*◌ L L) r
+      near_low L R d r l D k h P = S.lin (l S.& h S.& k S.✕ P S.& P) (reify atom) unfold follows in tt
+
+      near_high : (H R d r : ℚ)
+          → Q.◌≤◌ (Q.◌+◌ R R) (Q.◌*◌ H H)
+          → Q.◌≤◌ Q.𝟘 d
+          → Q.◌≤◌ d (1 // 1024)
+          → Q.◌≤◌ r (Q.◌+◌ R (Q.◌*◌ (Q.◌+◌ d d) R))
+          → Q.◌≤◌ Q.𝟘 R
+          → Q.◌≤◌ r (Q.◌*◌ H H)
+      near_high H R d r l D k h P = S.lin (l S.& h S.& k S.✕ P S.& P) (reify atom) unfold follows in tt
+
+      times : (g i : ℚ) → Q.◌*◌ g i ≡ Q.𝟙 → Q.◌*◌ (Q.◌*◌ Q.𝟙 i) g ≡ Q.𝟙
+      times g i e = S.lin e (reify atom) unfold follows in tt
+
+      small_z : (z g L Z : ℚ)
+          → Q.◌*◌ z g ≡ Q.𝟙
+          → Q.◌≤◌ L (Q.◌*◌ (nat 4) g)
+          → Q.◌≤◌ Q.𝟘 z
+          → Q.◌≤◌ (nat 4) (Q.◌*◌ Z L)
+          → Q.◌≤◌ (Q.◌*◌ z L) (Q.◌*◌ Z L)
+      small_z z g L Z e h z₀ k = S.lin (h S.✕ z₀ S.& e S.& k) (reify atom) unfold follows in tt

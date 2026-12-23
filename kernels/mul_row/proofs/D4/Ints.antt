@@ -1,0 +1,295 @@
+-- Copied by copy-parts.sh from kernels/vec_dot_q4_k/proofs/Ints.antt. Don't edit it here.
+-- Facts on whole numbers for the block's integer sums.
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul_row.specs.Dot4 use min_of, quant, scale, sum
+from RattleIntegers.Integer use magnitude, negative, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Bits use
+    bit_and-div-two-pow, bit_and-mod-two-pow, bit_and-sub-one, bit_or-div-two-pow, bit_or-mod-two-pow,
+    mul-two-pow-bit_or, bit_or_comm
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from native.Bool use ltb
+from native.Nat use mul-le-mul
+from std.Bool use cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Words of four bytes, by byte
+
+abbrev pub word : ℕ → ℕ → ℕ → ℕ → ℕ
+word a b c d = a + 256 * (b + 256 * (c + 256 * (d + 256 * 0)))
+
+and_split : (a x m n : ℕ) → a < 256 → m < 256 → bit_and (a + 256 * x) (m + 256 * n) ≡ bit_and a m + 256 * bit_and x n
+and_split a x m n p q =
+    let high = bit_and-div-two-pow 8 (a + 256 * x) (m + 256 * n) in
+    let low = bit_and-mod-two-pow 8 (a + 256 * x) (m + 256 * n) in
+    let xs : (a + 256 * x) / 2 ^ 8 ≡ x = omega in
+    let ns : (m + 256 * n) / 2 ^ 8 ≡ n = omega in
+    let as' : (a + 256 * x) % 2 ^ 8 ≡ a = omega in
+    let ms : (m + 256 * n) % 2 ^ 8 ≡ m = omega in
+    let h : bit_and (a + 256 * x) (m + 256 * n) / 2 ^ 8 ≡ bit_and x n = high ∙ λ i. bit_and (xs i) (ns i) in
+    let l : bit_and (a + 256 * x) (m + 256 * n) % 2 ^ 8 ≡ bit_and a m = low ∙ λ i. bit_and (as' i) (ms i) in
+    omega only (h, l)
+
+or_split : (a x m n : ℕ) → a < 256 → m < 256 → bit_or (a + 256 * x) (m + 256 * n) ≡ bit_or a m + 256 * bit_or x n
+or_split a x m n p q =
+    let high = bit_or-div-two-pow 8 (a + 256 * x) (m + 256 * n) in
+    let low = bit_or-mod-two-pow 8 (a + 256 * x) (m + 256 * n) in
+    let xs : (a + 256 * x) / 2 ^ 8 ≡ x = omega in
+    let ns : (m + 256 * n) / 2 ^ 8 ≡ n = omega in
+    let as' : (a + 256 * x) % 2 ^ 8 ≡ a = omega in
+    let ms : (m + 256 * n) % 2 ^ 8 ≡ m = omega in
+    let h : bit_or (a + 256 * x) (m + 256 * n) / 2 ^ 8 ≡ bit_or x n = high ∙ λ i. bit_or (xs i) (ns i) in
+    let l : bit_or (a + 256 * x) (m + 256 * n) % 2 ^ 8 ≡ bit_or a m = low ∙ λ i. bit_or (as' i) (ms i) in
+    omega only (h, l)
+
+abbrev Bytes : ℕ → ℕ → ℕ → ℕ → Type 0
+Bytes a b c d = a < 256 × b < 256 × c < 256 × d < 256
+
+and_word : (a b c d m : ℕ) → Bytes a b c d → m < 256
+    → bit_and (word a b c d) (word m m m m) ≡ word (bit_and a m) (bit_and b m) (bit_and c m) (bit_and d m)
+and_word a b c d m (p, q, r, s) t =
+    and_split a _ m _ p t
+    ∙ ap (λ x. bit_and a m + 256 * x) (
+      and_split b _ m _ q t
+      ∙ ap (λ x. bit_and b m + 256 * x) (
+        and_split c _ m _ r t ∙ ap (λ x. bit_and c m + 256 * x) (and_split d 0 m 0 s t)))
+
+or_word : (a b c d e f g h : ℕ) → Bytes a b c d → Bytes e f g h
+    → bit_or (word a b c d) (word e f g h) ≡ word (bit_or a e) (bit_or b f) (bit_or c g) (bit_or d h)
+or_word a b c d e f g h (p, q, r, s) (p', q', r', s') =
+    or_split a _ e _ p p'
+    ∙ ap (λ x. bit_or a e + 256 * x) (
+      or_split b _ f _ q q'
+      ∙ ap (λ x. bit_or b f + 256 * x) (
+        or_split c _ g _ r r' ∙ ap (λ x. bit_or c g + 256 * x) (or_split d 0 h 0 s s')))
+
+abbrev words : (f : ℕ → ℕ) → ℕ → ℕ → ℕ → ℕ → ℕ
+words f a b c d = word (f a) (f b) (f c) (f d)
+
+-- `& 0x3f3f3f3f`
+pub low_six : (a b c d : ℕ) → Bytes a b c d
+    → bit_and (word a b c d) 1061109567 ≡ word (a % 64) (b % 64) (c % 64) (d % 64)
+low_six a b c d h =
+    and_word a b c d 63 h omega
+    ∙ λ i. word (bit_and-sub-one a 64 omega refl i) (bit_and-sub-one b 64 omega refl i)
+      (bit_and-sub-one c 64 omega refl i) (bit_and-sub-one d 64 omega refl i)
+
+low_four : (a b c d : ℕ) → Bytes a b c d
+    → bit_and (word a b c d) 252645135 ≡ word (a % 16) (b % 16) (c % 16) (d % 16)
+low_four a b c d h =
+    and_word a b c d 15 h omega
+    ∙ λ i. word (bit_and-sub-one a 16 omega refl i) (bit_and-sub-one b 16 omega refl i)
+      (bit_and-sub-one c 16 omega refl i) (bit_and-sub-one d 16 omega refl i)
+
+low_two : (a b c d : ℕ) → Bytes a b c d
+    → bit_and (word a b c d) 50529027 ≡ word (a % 4) (b % 4) (c % 4) (d % 4)
+low_two a b c d h =
+    and_word a b c d 3 h omega
+    ∙ λ i. word (bit_and-sub-one a 4 omega refl i) (bit_and-sub-one b 4 omega refl i)
+      (bit_and-sub-one c 4 omega refl i) (bit_and-sub-one d 4 omega refl i)
+
+-- `(w >> 6) & 0x03030303) << 4`
+top_two : (a b c d : ℕ) → Bytes a b c d
+    → bit_and (word a b c d / 2 ^ 6) 50529027 * 2 ^ 4 % 2 ^ 32
+      ≡ word (a / 64 * 16) (b / 64 * 16) (c / 64 * 16) (d / 64 * 16)
+top_two a b c d (p, q, r, s) =
+    let shift : word a b c d / 2 ^ 6 ≡ word (a / 64 + b % 64 * 4) (b / 64 + c % 64 * 4) (c / 64 + d % 64 * 4) (d / 64) = omega in
+    let it = ap (λ w. bit_and w 50529027) shift
+      ∙ low_two (a / 64 + b % 64 * 4) (b / 64 + c % 64 * 4) (c / 64 + d % 64 * 4) (d / 64) (omega, omega, omega, omega) in
+    ap (λ w. w * 2 ^ 4 % 2 ^ 32) it ∙ omega
+
+or_nibble : (a t : ℕ) → a < 16 → bit_or a (t * 16) ≡ a + t * 16
+or_nibble a t h = bit_or_comm a (t * 16) ∙ mul-two-pow-bit_or 4 t a h ∙ omega
+
+pub join_low : (a b c d e f g h : ℕ) → Bytes a b c d → Bytes e f g h
+    → bit_or (bit_and (word a b c d) 252645135) (bit_and (word e f g h / 2 ^ 6) 50529027 * 2 ^ 4 % 2 ^ 32)
+      ≡ word (a % 16 + e / 64 * 16) (b % 16 + f / 64 * 16) (c % 16 + g / 64 * 16) (d % 16 + h / 64 * 16)
+join_low a b c d e f g h p q =
+    (λ i. bit_or (low_four a b c d p i) (top_two e f g h q i))
+    ∙ or_word (a % 16) (b % 16) (c % 16) (d % 16) (e / 64 * 16) (f / 64 * 16) (g / 64 * 16) (h / 64 * 16)
+      (omega, omega, omega, omega) (omega (q.0), omega (q.1), omega (q.2), omega (q.3))
+    ∙ λ i. word (or_nibble (a % 16) (e / 64) omega i) (or_nibble (b % 16) (f / 64) omega i)
+      (or_nibble (c % 16) (g / 64) omega i) (or_nibble (d % 16) (h / 64) omega i)
+
+pub join_high : (a b c d e f g h : ℕ) → Bytes a b c d → Bytes e f g h
+    → bit_or (bit_and (word a b c d / 2 ^ 4) 252645135) (bit_and (word e f g h / 2 ^ 6) 50529027 * 2 ^ 4 % 2 ^ 32)
+      ≡ word (a / 16 + e / 64 * 16) (b / 16 + f / 64 * 16) (c / 16 + g / 64 * 16) (d / 16 + h / 64 * 16)
+join_high a b c d e f g h (p, q, r, s) o =
+    let shift : word a b c d / 2 ^ 4 ≡ word (a / 16 + b % 16 * 16) (b / 16 + c % 16 * 16) (c / 16 + d % 16 * 16) (d / 16) = omega in
+    ap (λ w. bit_or (bit_and w 252645135) (bit_and (word e f g h / 2 ^ 6) 50529027 * 2 ^ 4 % 2 ^ 32)) shift
+    ∙ join_low (a / 16 + b % 16 * 16) (b / 16 + c % 16 * 16) (c / 16 + d % 16 * 16) (d / 16) e f g h
+      (omega, omega, omega, omega) o
+    ∙ omega
+
+-- ---- Bytes of a list
+
+abbrev pub AllBytes : List ℕ → Type 0
+AllBytes l = (i x : ℕ) → get_elem? l i ≡ some x → x < 256
+
+pub is_get_or : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ some x → get_or l i 0 ≡ x
+is_get_or [] i x e = grind
+is_get_or (y ∷ l) zero x e = grind
+is_get_or (y ∷ l) (suc i) x e = is_get_or l i x e
+
+pub is_get_orℤ : (l : List ℤ) (i : ℕ) (x : ℤ) → get_elem? l i ≡ some x → get_or l i (pos 0) ≡ x
+is_get_orℤ [] i x e = grind
+is_get_orℤ (y ∷ l) zero x e = grind
+is_get_orℤ (y ∷ l) (suc i) x e = is_get_orℤ l i x e
+
+pub byte_small : (l : List ℕ) → AllBytes l → (i : ℕ) → get_or l i 0 < 256
+byte_small [] h i = omega
+byte_small (y ∷ l) h zero = h 0 y refl
+byte_small (y ∷ l) h (suc i) = byte_small l (λ j x e. h (suc j) x e) i
+
+pub quant_small : (q4 : List ℕ) → AllBytes q4 → (i : ℕ) → quant q4 i < 16
+quant_small q4 h i = let b = byte_small q4 h (i / 64 * 32 + i % 32) in grind_qf
+
+pub scale_small : (packed : List ℕ) → AllBytes packed → (j : ℕ) → scale packed j < 64
+scale_small packed h j =
+    let a = byte_small packed h (j + 4) in let b = byte_small packed h (j - 4) in grind_qf
+
+pub min_small : (packed : List ℕ) → AllBytes packed → (j : ℕ) → min_of packed j < 64
+min_small packed h j =
+    let a = byte_small packed h (j + 4) in let b = byte_small packed h j in grind_qf
+
+-- ---- Sums
+
+pub sum_next : (f : ℕ → ℤ) (n m : ℕ) (s t p : ℤ)
+    → m ≡ n + 1 → s ≡ sum f n → p ≡ f n → t ≡ s +ℤ p → t ≡ sum f m
+sum_next f n m s t p e a b c =
+    c ∙ (λ i. a i +ℤ b i) ∙ ap (sum f) (let it : suc n ≡ m = omega in it)
+
+pub magnitude-add : (a b : ℤ) → magnitude (a +ℤ b) ≤ magnitude a + magnitude b
+magnitude-add a b = omega integers
+
+magnitude-negative : (n : ℕ) → magnitude (negative n) ≡ n
+magnitude-negative zero = refl
+magnitude-negative (suc n) = refl
+
+pub magnitude-mul : (a b : ℤ) → magnitude (a *ℤ b) ≡ magnitude a * magnitude b
+magnitude-mul (pos m) (pos n) = refl
+magnitude-mul (pos m) (negsuc n) = magnitude-negative (m * suc n)
+magnitude-mul (negsuc m) (pos n) = magnitude-negative (suc m * n)
+magnitude-mul (negsuc m) (negsuc n) = refl
+
+pub magnitude_product : (a b : ℤ) (m n : ℕ) → magnitude a ≤ m → magnitude b ≤ n → magnitude (a *ℤ b) ≤ m * n
+magnitude_product a b m n p q = rw (magnitude-mul a b) (mul-le-mul p q)
+
+pub sum_bounded : (f : ℕ → ℤ) (m : ℕ) → ((i : ℕ) → magnitude (f i) ≤ m) → (n : ℕ) → magnitude (sum f n) ≤ n * m
+sum_bounded f m h zero = omega
+sum_bounded f m h (suc n) = omega (sum_bounded f m h n, h n, magnitude-add (sum f n) (f n))
+
+-- ---- One step of the unpacking
+
+pub unpacked : (q4 a : List ℕ) (i v at : ℕ)
+    → i < 128 → length a ≡ 256 → get_elem? q4 i ≡ some v → at ≡ i / 32 * 64 + i % 32
+    → ((k : ℕ) → k < 256 → k / 64 * 32 + k % 32 < i → get_or a k 0 ≡ quant q4 k)
+    → (k : ℕ) → k < 256 → k / 64 * 32 + k % 32 < i + 1
+    → get_or (set (set a at (bit_and v 15)) (at + 32) (v / 2 ^ 4)) k 0 ≡ quant q4 k
+unpacked q4 a i v at below size is place before k small next = elim cases [
+    | inl old ↦
+        get_or-set-ne (set a at (bit_and v 15)) (at + 32) k (v / 2 ^ 4) 0 (omega (old.1))
+        ∙ get_or-set-ne a at k (bit_and v 15) 0 (omega (old.1))
+        ∙ before k small old.0
+    | inr new ↦ elim new [
+        | inl low ↦
+            get_or-set-ne (set a at (bit_and v 15)) (at + 32) k (v / 2 ^ 4) 0 (omega low.0)
+            ∙ ap (λ j. get_or (set a at (bit_and v 15)) j 0) low.0
+            ∙ get_or-set_same a at (bit_and v 15) 0 omega
+            ∙ bit_and-sub-one v 16 omega refl
+            ∙ quant_low low.1 low.2
+        | inr high ↦
+            ap (λ j. get_or (set (set a at (bit_and v 15)) (at + 32) (v / 2 ^ 4)) j 0) high.0
+            ∙ get_or-set_same (set a at (bit_and v 15)) (at + 32) (v / 2 ^ 4) 0
+              (rw (length-set a at (bit_and v 15)) omega)
+            ∙ quant_high high.1 high.2
+      ]
+  ]
+  where
+    cases : (k / 64 * 32 + k % 32 < i × (k ≢ at × k ≢ at + 32))
+      ⊎ ((k ≡ at × (k / 64 * 32 + k % 32 ≡ i) × k % 64 < 32)
+        ⊎ (k ≡ at + 32 × (k / 64 * 32 + k % 32 ≡ i) × 32 ≤ k % 64))
+    cases =
+        let order : (k / 64 * 32 + k % 32 < i) ⊎ (k / 64 * 32 + k % 32 ≡ i) = omega in
+        let half : (k % 64 < 32) ⊎ (32 ≤ k % 64) = omega in
+        elim order [
+          | inl old ↦ inl (old, (λ e. omega, λ e. omega))
+          | inr new ↦ elim half [
+              | inl l ↦ inr (inl (omega, new, l))
+              | inr h ↦ inr (inr (omega, new, h))
+            ]
+        ]
+    quant_low : k / 64 * 32 + k % 32 ≡ i → k % 64 < 32 → v % 16 ≡ quant q4 k
+    quant_low e l = sym (
+        (λ j. let b = get_or q4 (e j) 0 in cond (ltb (k % 64) 32) (b % 16) (b / 16))
+        ∙ (λ j. let b = is_get_or q4 i v is j in cond (ltb (k % 64) 32) (b % 16) (b / 16)) ∙ grind_qf)
+    quant_high : k / 64 * 32 + k % 32 ≡ i → 32 ≤ k % 64 → v / 16 ≡ quant q4 k
+    quant_high e l = sym (
+        (λ j. let b = get_or q4 (e j) 0 in cond (ltb (k % 64) 32) (b % 16) (b / 16))
+        ∙ (λ j. let b = is_get_or q4 i v is j in cond (ltb (k % 64) 32) (b % 16) (b / 16)) ∙ grind_qf)
+
+-- ---- Bytes of the four shuffled words
+
+abbrev pub Reads : List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Reads r w x y z = (get_elem? r 0 ≡ some w) × (get_elem? r 1 ≡ some x) × (get_elem? r 2 ≡ some y) × (get_elem? r 3 ≡ some z)
+
+pub word_read : (packed : List ℕ) (k u w x y z : ℕ)
+    → u ≡ word w x y z
+    → get_elem? packed k ≡ some w → get_elem? packed (1 + k) ≡ some x
+    → get_elem? packed (2 + k) ≡ some y → get_elem? packed (3 + k) ≡ some z
+    → u ≡ word (get_or packed k 0) (get_or packed (1 + k) 0) (get_or packed (2 + k) 0) (get_or packed (3 + k) 0)
+word_read packed k u w x y z e p q r s =
+    e ∙ λ i. word (sym (is_get_or packed k w p) i) (sym (is_get_or packed (1 + k) x q) i)
+      (sym (is_get_or packed (2 + k) y r) i) (sym (is_get_or packed (3 + k) z s) i)
+
+pub word_written : (r : List ℕ) (s a b c d w x y z : ℕ)
+    → r ≡ [ s % 256, s / 256 % 256, s / 256 / 256 % 256, s / 256 / 256 / 256 % 256 ]
+    → s ≡ word a b c d → Bytes a b c d → Reads r w x y z
+    → (w ≡ a) × (x ≡ b) × (y ≡ c) × (z ≡ d)
+word_written r s a b c d w x y z e v h (p, q, t, u) =
+    let first : w ≡ s % 256 = grind_qf in
+    let second : x ≡ s / 256 % 256 = grind_qf in
+    let third : y ≡ s / 256 / 256 % 256 = grind_qf in
+    let fourth : z ≡ s / 256 / 256 / 256 % 256 = grind_qf in
+    (omega, omega, omega, omega)
+
+pub by_eight : (P : ℕ → Type 0) → P 0 → P 1 → P 2 → P 3 → P 4 → P 5 → P 6 → P 7 → (j : ℕ) → j < 8 → P j
+by_eight P a b c d e f g h zero _ = a
+by_eight P a b c d e f g h (suc zero) _ = b
+by_eight P a b c d e f g h (suc (suc zero)) _ = c
+by_eight P a b c d e f g h (suc (suc (suc zero))) _ = d
+by_eight P a b c d e f g h (suc (suc (suc (suc zero)))) _ = e
+by_eight P a b c d e f g h (suc (suc (suc (suc (suc zero))))) _ = f
+by_eight P a b c d e f g h (suc (suc (suc (suc (suc (suc zero)))))) _ = g
+by_eight P a b c d e f g h (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = h
+by_eight P a b c d e f g h (suc (suc (suc (suc (suc (suc (suc (suc j)))))))) l = absurd omega
+
+four_small : (l : List ℕ) → AllBytes l → (k : ℕ)
+    → Bytes (get_or l k 0) (get_or l (1 + k) 0) (get_or l (2 + k) 0) (get_or l (3 + k) 0)
+four_small l h k = (byte_small l h k, byte_small l h (1 + k), byte_small l h (2 + k), byte_small l h (3 + k))
+
+mod _ (packed : List ℕ) (small : AllBytes packed) (u0 u1 u2 : ℕ)
+    (is0 : u0 ≡ word (get_or packed 0 0) (get_or packed 1 0) (get_or packed 2 0) (get_or packed 3 0))
+    (is1 : u1 ≡ word (get_or packed 4 0) (get_or packed 5 0) (get_or packed 6 0) (get_or packed 7 0))
+    (is2 : u2 ≡ word (get_or packed 8 0) (get_or packed 9 0) (get_or packed 10 0) (get_or packed 11 0)) where
+  pub first_scales : bit_and u0 1061109567 ≡ words (scale packed) 0 1 2 3
+  first_scales = ap (λ u. bit_and u 1061109567) is0 ∙ low_six _ _ _ _ (four_small packed small 0)
+
+  pub first_mins : bit_and u1 1061109567 ≡ words (min_of packed) 0 1 2 3
+  first_mins = ap (λ u. bit_and u 1061109567) is1 ∙ low_six _ _ _ _ (four_small packed small 4)
+
+  pub last_scales : bit_or (bit_and u2 252645135) (bit_and (u0 / 2 ^ 6) 50529027 * 2 ^ 4 % 2 ^ 32) ≡ words (scale packed) 4 5 6 7
+  last_scales =
+      (λ i. bit_or (bit_and (is2 i) 252645135) (bit_and (is0 i / 2 ^ 6) 50529027 * 2 ^ 4 % 2 ^ 32))
+      ∙ join_low _ _ _ _ _ _ _ _ (four_small packed small 8) (four_small packed small 0)
+
+  pub last_mins : bit_or (bit_and (u2 / 2 ^ 4) 252645135) (bit_and (u1 / 2 ^ 6) 50529027 * 2 ^ 4 % 2 ^ 32) ≡ words (min_of packed) 4 5 6 7
+  last_mins =
+      (λ i. bit_or (bit_and (is2 i / 2 ^ 4) 252645135) (bit_and (is1 i / 2 ^ 6) 50529027 * 2 ^ 4 % 2 ^ 32))
+      ∙ join_high _ _ _ _ _ _ _ _ (four_small packed small 8) (four_small packed small 4)
+
+pub below_byte : (n : ℕ) → n < 64 → n < 256
+below_byte n h = omega

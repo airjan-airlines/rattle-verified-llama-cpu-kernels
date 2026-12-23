@@ -1,0 +1,124 @@
+#![targets("x86_64-linux")]
+
+//! llama.cpp's `quantize_row_q8_K_ref`: blocks of 256 floats to 8-bit integers with one scale.
+
+ghost { from RattleFloats.Value use IsFinite, val };
+
+/// llama.cpp's `block_q8_K`.
+#[derive(Copy, Clone)]
+pub struct BlockQ8K {
+    pub d: f32,
+    pub qs: [i8; 256],
+    pub bsums: [i16; 16],
+}
+
+/// The first element of the largest magnitude, or 0 if all are zeros.
+#[total]
+fn peak(x: &[f32]) -> f32
+    requires { specs.AllFinite x.now }
+    ensures finite { IsFinite result }
+    ensures largest { specs.AllWithin x.now result }
+    ensures found { specs.IsZero result ⊎ specs.IsSomeFirst x.now result }
+{
+    let mut max = 0.0f32;
+    let mut i = 0;
+    while i < x.len() {
+        let v = x[i];
+        if v.abs() > max.abs() {
+            max = v;
+        }
+        i += 1;
+    }
+    max
+}
+
+/// The integer nearest to `iscale * v`.
+#[total]
+fn quantize(iscale: f32, v: f32) -> i8
+    requires { IsFinite iscale × IsFinite v × specs.IsSmall iscale v }
+    ensures range { specs.InRange result }
+    ensures near { specs.IsNear iscale v result }
+    ensures exact { result ≡ specs.computed_quant iscale v }
+{
+    let whole = (iscale * v).round_ties_even();
+    core::num::casts::FloatCast::cast(whole)
+}
+
+#[total]
+fn quantize_all(iscale: f32, x: &[f32]) -> [i8; 256]
+    requires length { length x.now ≡ 256 }
+    requires finite { IsFinite iscale × specs.AllFinite x.now }
+    requires small { specs.AllSmall iscale x.now }
+    ensures range { specs.AllInRange result }
+    ensures near { specs.AllNear iscale x.now result }
+    ensures exact { specs.AllComputed iscale x.now result }
+{
+    let mut qs = [0i8; 256];
+    let mut i = 0;
+    while i < 256 {
+        qs[i] = quantize(iscale, x[i]);
+        i += 1;
+    }
+    qs
+}
+
+/// The sum of each 16 quants.
+#[total]
+fn sums(qs: &[i8; 256]) -> [i16; 16]
+    ensures { specs.AreSums qs.now result }
+{
+    let mut bsums = [0i16; 16];
+    let mut j = 0;
+    while j < 16 {
+        let mut sum = 0i16;
+        let mut k = 0;
+        while k < 16 {
+            sum += qs[16 * j + k] as i16;
+            k += 1;
+        }
+        bsums[j] = sum;
+        j += 1;
+    }
+    bsums
+}
+
+#[total]
+pub fn quantize_block(x: &[f32]) -> BlockQ8K
+    requires length { length x.now ≡ 256 }
+    requires finite { specs.AllFinite x.now }
+    ensures { specs.IsQuantized x.now result.d result.qs result.bsums }
+{
+    let max = peak(x);
+    // 127 / 2^128. At or below it, 127 / max overflows.
+    if max.abs() <= f32::from_bits(0x02fe0000) {
+        return BlockQ8K { d: 0.0, qs: [0; 256], bsums: [0; 16] };
+    }
+    let iscale = -127.0 / max;
+    let qs = quantize_all(iscale, x);
+    let bsums = sums(&qs);
+    BlockQ8K { d: 1.0 / iscale, qs: qs, bsums: bsums }
+}
+
+/// llama.cpp's `quantize_row_q8_K_ref`, for `y.len()` blocks.
+#[total]
+pub fn quantize_row(x: &[f32], y: &mut [BlockQ8K])
+    requires length { length x.now ≡ 256 * length y.old }
+    requires finite { specs.AllFinite x.now }
+    ensures length { length y.new ≡ length y.old }
+    ensures blocks { specs.AreQuantized x.now y.new }
+{
+    let mut i = 0;
+    while i < y.len() {
+        y[i] = quantize_block(&x[256 * i..256 * i + 256]);
+        i += 1;
+    }
+}
+
+#[total]
+fn main() {
+    let mut x = [1.5f32; 512];
+    x[3] = -7.25;
+    x[300] = 0.0;
+    let mut y = [BlockQ8K { d: 0.0, qs: [0; 256], bsums: [0; 16] }; 2];
+    quantize_row(&x, &mut y);
+}

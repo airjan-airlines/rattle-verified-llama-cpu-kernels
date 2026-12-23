@@ -1,0 +1,93 @@
+-- Copied by copy-parts.sh from kernels/vec_dot_q6_k/proofs/Ints.antt. Don't edit it here.
+-- Facts on whole numbers for the block's integer sum.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul_row.specs.Dot6 use high, low, quant, quants_sum, scale, sum
+from RattleIntegers.Integer use difference, magnitude, negative, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Bits use bit_and-sub-one, bit_or_comm, mul-two-pow-bit_or
+from native.Bool use ltb
+from native.List use get_elem?, get_or
+from native.Nat use mul-le-mul
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Items of a list
+
+pub is_get_or : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ some x → get_or l i 0 ≡ x
+is_get_or [] i x e = grind
+is_get_or (y ∷ l) zero x e = grind
+is_get_or (y ∷ l) (suc i) x e = is_get_or l i x e
+
+pub is_get_orℤ : (l : List ℤ) (i : ℕ) (x : ℤ) → get_elem? l i ≡ some x → get_or l i (pos 0) ≡ x
+is_get_orℤ [] i x e = grind
+is_get_orℤ (y ∷ l) zero x e = grind
+is_get_orℤ (y ∷ l) (suc i) x e = is_get_orℤ l i x e
+
+-- ---- Sums
+
+pub sum_next : (f : ℕ → ℤ) (n m : ℕ) (s t p : ℤ)
+    → m ≡ n + 1 → s ≡ sum f n → p ≡ f n → t ≡ s +ℤ p → t ≡ sum f m
+sum_next f n m s t p e a b c =
+    c ∙ (λ i. a i +ℤ b i) ∙ ap (sum f) (let it : suc n ≡ m = omega in it)
+
+pub magnitude-add : (a b : ℤ) → magnitude (a +ℤ b) ≤ magnitude a + magnitude b
+magnitude-add a b = omega integers
+
+magnitude-negative : (n : ℕ) → magnitude (negative n) ≡ n
+magnitude-negative zero = refl
+magnitude-negative (suc n) = refl
+
+pub magnitude-mul : (a b : ℤ) → magnitude (a *ℤ b) ≡ magnitude a * magnitude b
+magnitude-mul (pos m) (pos n) = refl
+magnitude-mul (pos m) (negsuc n) = magnitude-negative (m * suc n)
+magnitude-mul (negsuc m) (pos n) = magnitude-negative (suc m * n)
+magnitude-mul (negsuc m) (negsuc n) = refl
+
+pub magnitude_product : (a b : ℤ) (m n : ℕ) → magnitude a ≤ m → magnitude b ≤ n → magnitude (a *ℤ b) ≤ m * n
+magnitude_product a b m n p q = rw (magnitude-mul a b) (mul-le-mul p q)
+
+pub sum_bounded : (f : ℕ → ℤ) (m : ℕ) → ((i : ℕ) → magnitude (f i) ≤ m) → (n : ℕ) → magnitude (sum f n) ≤ n * m
+sum_bounded f m h zero = omega
+sum_bounded f m h (suc n) = omega (sum_bounded f m h n, h n, magnitude-add (sum f n) (f n))
+
+-- ---- The quant that the code puts together
+
+and_low : (x : ℕ) → (bit_and x 15 ≡ x % 16) × (bit_and x 3 ≡ x % 4)
+and_low x = (bit_and-sub-one x 16 omega refl, bit_and-sub-one x 4 omega refl)
+
+joined : (a t : ℕ) → a < 16 → t < 4 → bit_or a (t * 2 ^ 4 % 2 ^ 8) ≡ a + t * 16
+joined a t h k =
+    let small : t * 2 ^ 4 % 2 ^ 8 ≡ t * 16 = omega only k in
+    ap (bit_or a) small ∙ bit_or_comm a (t * 16) ∙ mul-two-pow-bit_or 4 t a h ∙ omega
+
+-- The four shifts are the powers of 4. The arguments are what the code reads.
+pub shifted : (w r c n : ℕ) → r ≡ n → c ≡ bit_and (w / 4 ^ n) 3 → c ≡ w / 4 ^ r % 4
+shifted w r c n r_is c_is = c_is ∙ (and_low (w / 4 ^ n)).1 ∙ ap (λ (m : ℕ). w / 4 ^ m % 4) (sym r_is)
+
+pub low_half : (v r a : ℕ) → r < 64 → a ≡ bit_and v 15 → a ≡ cond (ltb r 64) (v % 16) (v / 16)
+low_half v r a less is = let test : ltb r 64 ≡ true = grind_qf only less in rw test (is ∙ (and_low v).0)
+
+pub high_half : (v r a : ℕ) → 64 ≤ r → a ≡ v / 2 ^ 4 → a ≡ cond (ltb r 64) (v % 16) (v / 16)
+high_half v r a more is = let test : ltb r 64 ≡ false = grind_qf only more in rw test is
+
+pub quant_is : (ql qh : List ℕ) (i v w a c : ℕ)
+    → get_elem? ql (i / 128 * 64 + i % 64) ≡ some v → get_elem? qh (i / 128 * 32 + i % 32) ≡ some w → v < 256
+    → a ≡ cond (ltb (i % 128) 64) (v % 16) (v / 16) → c ≡ w / 4 ^ (i % 128 / 32) % 4
+    → (bit_or a (c * 2 ^ 4 % 2 ^ 8) ≡ quant ql qh i) × (bit_or a (c * 2 ^ 4 % 2 ^ 8) < 64)
+quant_is ql qh i v w a c v_is w_is v_few a_is c_is =
+    let a_few : a < 16 = grind_qf only (a_is, v_few) in
+    let c_few : c < 4 = grind_qf only c_is in
+    let is = joined a c a_few c_few in
+    let low_is : a ≡ low ql i = a_is ∙ ap (λ (b : ℕ). cond (ltb (i % 128) 64) (b % 16) (b / 16)) (sym (is_get_or ql _ v v_is)) in
+    let high_is : c ≡ high qh i = c_is ∙ ap (λ (b : ℕ). b / 4 ^ (i % 128 / 32) % 4) (sym (is_get_or qh _ w w_is)) in
+    (is ∙ ap₂ (λ (m n : ℕ). m + n * 16) low_is high_is, omega only (is, a_few, c_few))
+
+-- One of the 256 products, as the code has it
+pub one_small : (s y : ℤ) (n : ℕ) → magnitude s ≤ 128 → magnitude y ≤ 128 → n < 64
+    → magnitude (s *ℤ (y *ℤ difference n 32)) ≤ 524288
+one_small s y n s_few y_few n_few =
+    let q_few : magnitude (difference n 32) ≤ 32 = grind_qf only n_few in
+    magnitude_product s (y *ℤ difference n 32) 128 4096 s_few (magnitude_product y (difference n 32) 128 32 y_few q_few)

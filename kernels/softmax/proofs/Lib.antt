@@ -1,0 +1,246 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Errors
+pub mod Filling
+pub mod Floats
+pub mod Sums
+pub mod Powers
+pub mod Shares
+pub mod Rows
+pub mod Largest
+pub mod Evidence
+
+from Rattle.softmax.crate.needs use
+    largest-loop-i-preserved-goal, largest-returns-goal, part-returns-goal, powers-loop-i-preserved-goal,
+    powers-returns-clause-each-goal, powers-returns-clause-sum-goal, scale-loop-i-preserved-goal, scale-returns-goal,
+    scores-loop-i-preserved-goal, scores-returns-goal,
+    softmax-returns-clause-nan-goal, softmax-returns-clause-near-goal, softmax-returns-clause-one-goal
+use Rattle.softmax.crate.proofs.Rows as Rows
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, written_next
+from Rattle.softmax.crate.proofs.Filling use Filled, all_filled, filled_next, same_element
+from Rattle.softmax.crate.proofs.Largest use Leads, leads_all, leads_next
+from Rattle.softmax.crate.proofs.Sums use added-snoc
+from Rattle.softmax.specs.Steps use IsPower, Powers as AllPowers, Scaled, added, one, plus_zero
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, canonicalize, fin, inf, lt, nan
+from RattleSep.Proofs.Floats use rounded_same
+from native.List use get_elem?, length, length-set, set, take, take_of_length-le
+from std.Bool use false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.softmax.specs use AreScores, IsScore, GivesNans, IsSoftmax, SumsToOne
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub part-returns {𝓁} : part-returns-goal {𝓁}
+part-returns known =
+    ap canonicalize known.from_bits.ensures.value
+    ∙ known.to_bits.ensures.value
+    ∙ known.cast-nearest.ensures.value
+    ∙ ap (F.rounded binary32) (
+        known.quotient.is ∙ (λ i. F.div binary64 (known.new.ensures.value i) (known.new-2.ensures.value i))
+        ∙ forgotten known.args.sum)
+  where
+    forgotten : (s : Float) → F.div binary64 one (canonicalize s) ≡ F.div binary64 one s
+    forgotten (nan _ _ _) = refl
+    forgotten (inf _) = refl
+    forgotten (fin _ _ _) = refl
+
+pub largest-loop-i-preserved {𝓁} : largest-loop-i-preserved-goal {𝓁}
+largest-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let xs = known.args.x.now in
+    let new = known.if-not-max-v.max in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    let way : ((lt known.element-x.value known.loop-i.max ≡ false) × (new ≡ known.element-x.value))
+          ⊎ ((lt known.element-x.value known.loop-i.max ≡ true) × (new ≡ known.loop-i.max)) =
+      elim known.if-not-max-v.branch [
+        | inl it ↦ inl (it.if-not-max-v.is, it.max-is)
+        | inr it ↦ inr (it.if-not-max-v.is, it.max-is)
+      ] in
+    subst (λ n. (n ≤ length xs) × Leads xs n new) (sym known.i.is)
+      (more, leads_next xs i known.loop-i.max known.element-x.value new known.element-x.is way known.loop-i.invariant.1)
+
+pub largest-returns {𝓁} : largest-returns-goal {𝓁}
+largest-returns known =
+    leads_all known.args.x.now known.loop-i.i known.loop-i.max
+      (grind only (known.loop-i-test.is, known.len.ensures.value)) known.loop-i.invariant.1
+
+pub powers-loop-i-preserved {𝓁} : powers-loop-i-preserved-goal {𝓁}
+powers-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let ys = known.loop-i.y in
+    let xs = known.args.x.now in
+    let v = known.power-v.result in
+    let P : ℕ → Float → Type 0 = λ j y. (x : Float) → get_elem? xs j ≡ some x → IsPower known.args.max x y in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    let room : i < length ys = omega only (more, before.1) in
+    let this : P i v = λ x at.
+      subst (λ x. IsPower known.args.max x v) (same_element xs i _ x known.element-x.is at) known.power-v.ensures.value in
+    let sum_is : known.sum.result ≡ added plus_zero (take (i + 1) (set ys i v)) =
+      known.sum.is
+      ∙ (λ k. F.add binary64 (before.3 k) ((known.new.ensures.value ∙ known.cast-wide.ensures.value) k))
+      ∙ sym (added-snoc plus_zero (take i ys) v)
+      ∙ ap (added plus_zero) (sym (written_next ys i v room)) in
+    subst
+      (λ n. (n ≤ length xs) × (length (set ys i v) ≡ length xs) × Filled P n (set ys i v)
+        × (known.sum.result ≡ added plus_zero (take n (set ys i v))))
+      (sym known.i.is)
+      (more, length-set ys i v ∙ before.1, filled_next P ys i v before.2 this, sum_is)
+
+pub powers-returns-clause-each {𝓁} : powers-returns-clause-each-goal {𝓁}
+powers-returns-clause-each known =
+    let before = known.loop-i.invariant in
+    let xs = known.args.x.now in
+    let P : ℕ → Float → Type 0 = λ j y. (x : Float) → get_elem? xs j ≡ some x → IsPower known.args.max x y in
+    let done : length known.loop-i.y ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    subst (AllPowers known.args.max xs) (sym known.end-y)
+      (before.1, λ j x y at out. all_filled P known.loop-i.y _ done before.2 j y out x at)
+
+pub powers-returns-clause-sum {𝓁} : powers-returns-clause-sum-goal {𝓁}
+powers-returns-clause-sum known =
+    let before = known.loop-i.invariant in
+    let done : length known.loop-i.y ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    ap canonicalize known.from_bits.ensures.value
+    ∙ known.to_bits.ensures.value
+    ∙ before.3
+    ∙ ap (added plus_zero) (take_of_length-le known.loop-i.y done ∙ sym known.end-y)
+
+mul_canonicalize : (x y : Float) → F.mul binary32 (canonicalize x) (canonicalize y) ≡ F.mul binary32 x y
+mul_canonicalize (nan _ _ _) _ = refl
+mul_canonicalize (inf _) (nan _ _ _) = refl
+mul_canonicalize (inf _) (inf _) = refl
+mul_canonicalize (inf _) (fin _ _ _) = refl
+mul_canonicalize (fin _ _ _) (nan _ _ _) = refl
+mul_canonicalize (fin _ _ _) (inf _) = refl
+mul_canonicalize (fin _ _ _) (fin _ _ _) = refl
+
+-- One turn of a loop in place, where `next` is what the code calls i + 1
+in_place : (P : ℕ → Float → Type 0) (old ys : List Float) (i top next : ℕ) (z : Float)
+    → (i ≤ top) × (top ≡ length old) × (length ys ≡ length old) × Filled P i ys
+      × ((j : ℕ) → i ≤ j → get_elem? ys j ≡ get_elem? old j)
+    → i < top
+    → P i z
+    → next ≡ i + 1
+    → (next ≤ top) × (top ≡ length old) × (length (set ys i z) ≡ length old) × Filled P next (set ys i z)
+      × ((j : ℕ) → next ≤ j → get_elem? (set ys i z) j ≡ get_elem? old j)
+in_place P old ys i top next z before inside this is =
+    subst
+      (λ n. (n ≤ top) × (top ≡ length old) × (length (set ys i z) ≡ length old) × Filled P n (set ys i z)
+        × ((j : ℕ) → n ≤ j → get_elem? (set ys i z) j ≡ get_elem? old j))
+      (sym is)
+      (omega only inside, before.1, length-set ys i z ∙ before.2, filled_next P ys i z before.3 this,
+        λ j h. at_set_other ys i j z (λ e. omega only (e, h)) ∙ before.4 j (omega only h))
+
+pub scale-loop-i-preserved {𝓁} : scale-loop-i-preserved-goal {𝓁}
+scale-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let old = known.args.y.old in
+    let z = known.mul-y.result in
+    in_place (λ j z. (y : Float) → get_elem? old j ≡ some y → canonicalize z ≡ F.mul binary32 y known.args.v)
+      old known.loop-i.y i known.len.result _ z before known.loop-i-test.is
+      (λ y at.
+        subst (λ y. canonicalize z ≡ F.mul binary32 y known.args.v)
+          (same_element old i _ y (sym (before.4 i omega) ∙ known.element-y.is) at)
+          (known.mul-y.ensures.value
+            ∙ (λ k. F.mul binary32 (rounded_same binary32 _ known.ranges-y.value.0 k) (rounded_same binary32 _ known.ranges.v.0 k))
+            ∙ mul_canonicalize known.element-y.value known.args.v))
+      (grind_qf only (known.loop-i-test.is, known.len.range))
+
+pub scale-returns {𝓁} : scale-returns-goal {𝓁}
+scale-returns known =
+    let before = known.loop-i.invariant in
+    let P : ℕ → Float → Type 0 =
+      λ j z. (y : Float) → get_elem? known.args.y.old j ≡ some y → canonicalize z ≡ F.mul binary32 y known.args.v in
+    let done : length known.loop-i.y ≤ known.loop-i.i = omega only (before.1, before.2, known.loop-i-test.is) in
+    subst (Scaled known.args.v known.args.y.old) (sym known.end-y)
+      (before.2, λ j y z at out. all_filled P known.loop-i.y _ done before.3 j z out y at)
+
+pub softmax-returns-clause-near {𝓁} : softmax-returns-clause-near-goal {𝓁}
+softmax-returns-clause-near known =
+    subst (IsSoftmax known.args.x.now) (sym known.end-y)
+      (Rows.is_softmax known.args.x.now known.borrow-powers.new known.borrow-scale.new known.largest-max.result
+        known.powers-sum.result known.part-v.result (λ i x at. (known.ranges.x-items i x at).0)
+        known.largest-max.ensures.value known.powers-sum.ensures.each known.powers-sum.ensures.sum
+        known.part-v.ensures.value known.scale.ensures.value)
+
+pub softmax-returns-clause-one {𝓁} : softmax-returns-clause-one-goal {𝓁}
+softmax-returns-clause-one known = Rows.sums_to_one _ _ (softmax-returns-clause-near known)
+
+pub softmax-returns-clause-nan {𝓁} : softmax-returns-clause-nan-goal {𝓁}
+softmax-returns-clause-nan known =
+    subst (GivesNans known.args.x.now) (sym known.end-y)
+      (Rows.gives_nans known.args.x.now known.borrow-powers.new known.borrow-scale.new known.largest-max.result
+        known.powers-sum.result known.part-v.result (λ i x at. (known.ranges.x-items i x at).0)
+        known.largest-max.ensures.value known.powers-sum.ensures.each known.powers-sum.ensures.sum
+        known.part-v.ensures.value known.scale.ensures.value)
+
+-- ---- With a scale and a mask
+
+add_canonicalize : (x y : Float) → F.add binary32 (canonicalize x) (canonicalize y) ≡ F.add binary32 x y
+add_canonicalize (nan _ _ _) _ = refl
+add_canonicalize (inf _) (nan _ _ _) = refl
+add_canonicalize (inf _) (inf _) = refl
+add_canonicalize (inf _) (fin _ _ _) = refl
+add_canonicalize (fin _ _ _) (nan _ _ _) = refl
+add_canonicalize (fin _ _ _) (inf _) = refl
+add_canonicalize (fin _ _ _) (fin _ _ _) = refl
+
+add_mask : (p m : Float) → F.add binary32 p (canonicalize m) ≡ F.add binary32 p m
+add_mask (nan _ _ _) _ = refl
+add_mask (inf _) (nan _ _ _) = refl
+add_mask (inf _) (inf _) = refl
+add_mask (inf _) (fin _ _ _) = refl
+add_mask (fin _ _ _) (nan _ _ _) = refl
+add_mask (fin _ _ _) (inf _) = refl
+add_mask (fin _ _ _) (fin _ _ _) = refl
+
+pub scores-loop-i-preserved {𝓁} : scores-loop-i-preserved-goal {𝓁}
+scores-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let ws = known.loop-i.w in
+    let xs = known.args.x.now in
+    let ms = known.args.mask.now in
+    let scale = known.args.scale in
+    let v = known.add-w.result in
+    let P : ℕ → Float → Type 0 =
+      λ j w. (x m : Float) → get_elem? xs j ≡ some x → get_elem? ms j ≡ some m → IsScore scale x m w in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    let p = known.mul.result in
+    let product : canonicalize p ≡ F.mul binary32 known.element-x.value scale =
+      known.mul.ensures.value
+      ∙ (λ k. F.mul binary32 (rounded_same binary32 _ known.ranges-x.value.0 k) (rounded_same binary32 _ known.ranges.scale.0 k))
+      ∙ mul_canonicalize known.element-x.value scale in
+    let score : IsScore scale known.element-x.value known.element-mask.value v =
+      known.add-w.ensures.value
+      ∙ (λ k. F.add binary32 (rounded_same binary32 _ known.mul.range.0 k) (rounded_same binary32 _ known.ranges-mask.value.0 k))
+      ∙ add_canonicalize p known.element-mask.value
+      ∙ sym (add_canonicalize p known.element-mask.value)
+      ∙ ap (λ p. F.add binary32 p (canonicalize known.element-mask.value)) product
+      ∙ add_mask (F.mul binary32 known.element-x.value scale) known.element-mask.value in
+    let this : P i v = λ x m at hidden.
+      subst (λ x. IsScore scale x m v) (same_element xs i _ x known.element-x.is at)
+        (subst (λ m. IsScore scale known.element-x.value m v) (same_element ms i _ m known.element-mask.is hidden) score) in
+    subst
+      (λ n. (n ≤ length xs) × (length (set ws i v) ≡ length xs) × (length ms ≡ length xs) × Filled P n (set ws i v))
+      (sym known.i.is)
+      (more, length-set ws i v ∙ before.1, before.2, filled_next P ws i v before.3 this)
+
+pub scores-returns {𝓁} : scores-returns-goal {𝓁}
+scores-returns known =
+    let before = known.loop-i.invariant in
+    let xs = known.args.x.now in
+    let ms = known.args.mask.now in
+    let P : ℕ → Float → Type 0 =
+      λ j w. (x m : Float) → get_elem? xs j ≡ some x → get_elem? ms j ≡ some m → IsScore known.args.scale x m w in
+    let done : length known.loop-i.w ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    subst (AreScores xs ms known.args.scale) (sym known.end-w)
+      (before.1, λ j x m w at hidden out. all_filled P known.loop-i.w _ done before.3 j w out x m at hidden)

@@ -1,0 +1,243 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Sums
+pub mod Math
+pub mod Floats
+pub mod Loops
+pub mod Block
+pub mod Peak
+pub mod Whole
+pub mod Evidence
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set
+use Rattle.quantize_q8_k.crate.needs as needs
+from Rattle.quantize_q8_k.crate.proofs.Loops use of_drop, of_take, write, write_next
+from Rattle.quantize_q8_k.crate.proofs.Peak use Peak as IsPeakSoFar, peak_next
+from Rattle.quantize_q8_k.crate.proofs.Sums use at_drop, fits_next, sum-next
+from Rattle.quantize_q8_k.specs use At, InRange, IsNear, IsQuantized, computed_quant, sum
+from Rattle.quantize_q8_k.specs use tiny
+from Rattle.quantize_q8_k.crate.proofs.Block use all_small
+from Rattle.quantize_q8_k.crate.proofs.Floats use IsScale
+from Rattle.quantize_q8_k.crate.proofs.Whole use at_same, filled, flushed, quantized, scale_of
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.quantize_q8_k.types use BlockQ8K
+from RattleIeee.Float use Float
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Compare use le, lt
+from reals.Rational.Rat use abs, ◌<◌ as ◌<ℚ◌
+from std.Bool use false, true
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ, ◌+ℤ◌, ◌≤ℤ◌
+from native.List use drop, drop-take, length, length-set, set, take
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- ---- peak
+
+pub peak-loop-i-init {𝓁} : needs.peak-loop-i-init-goal {𝓁}
+unfolding RattleFloats.Value.val
+peak-loop-i-init known = (omega, tt, λ j v l _. absurd (omega only l), std.Logic.inl zero_value)
+  where
+    zero_value : RattleFloats.Value.val (RattleIeee.Float.fin std.Bool.false 0 (pos 0)) ≡ reals.Rational.Rat.𝟘
+    zero_value = RattleFloats.Proofs.Fractions.zero-// 1
+
+pub peak-loop-i-preserved {𝓁} : needs.peak-loop-i-preserved-goal {𝓁}
+peak-loop-i-preserved known = 
+    subst (λ n. IsPeakSoFar known.args.x.now n known.if-abs-abs.max) (sym known.i.is)
+      (peak_next known.args.x.now known.loop-i.i known.loop-i.max known.element-x.value known.if-abs-abs.max
+        known.loop-i.invariant known.element-x.is (known.requires _ _ known.element-x.is) (elim known.if-abs-abs.branch [
+          | inl way ↦ inl (subst₂ (λ a b. lt a b ≡ true) known.abs-2.ensures.value known.abs.ensures.value way.if-abs-abs.is, way.max-is)
+          | inr way ↦ inr (subst₂ (λ a b. lt a b ≡ false) known.abs-2.ensures.value known.abs.ensures.value way.if-abs-abs.is, way.max-is)
+        ]))
+
+pub peak-returns-clause-largest {𝓁} : needs.peak-returns-clause-largest-goal {𝓁}
+peak-returns-clause-largest known i v at =
+    known.loop-i.invariant.2 i v (omega only (at_bound known.args.x.now i at, known.loop-i-test.is, known.len.ensures.value)) at
+
+-- ---- quantize_all
+
+pub quantize_all-loop-i-preserved {𝓁} : needs.quantize_all-loop-i-preserved-goal {𝓁}
+quantize_all-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let old = known.loop-i.invariant in
+    let r = known.quantize-qs.result in
+    let x = known.args.x.now in
+    let all =
+      write (λ j q. InRange q × ((v : _) → At x j v → IsNear known.args.iscale v q × (q ≡ computed_quant known.args.iscale v))) known.loop-i.qs i r
+        (λ j q l at. (old.1 j q l at, λ v at_x. old.2 j v q l at_x at))
+        (known.quantize-qs.ensures.range,
+          λ v at. subst (λ z. IsNear known.args.iscale z r × (r ≡ computed_quant known.args.iscale z)) (Loops.some_inj (sym known.element-x.is ∙ at))
+              (known.quantize-qs.ensures.near, known.quantize-qs.ensures.exact)) in
+    subst (λ (n : ℕ). (n ≤ 256)
+        × ((j : ℕ) (q : ℤ) → j < n → At (set known.loop-i.qs i r) j q → InRange q)
+        × ((j : ℕ) (v : _) (q : ℤ) → j < n → At x j v → At (set known.loop-i.qs i r) j q
+          → IsNear known.args.iscale v q × (q ≡ computed_quant known.args.iscale v)))
+      (sym known.i.is)
+      (omega only known.loop-i-test.is, λ j q l at. (all j q l at).0,
+        λ j v q l at_x at. (all j q l at).1 v at_x)
+
+pub quantize_all-quantize-qs-requires {𝓁} : needs.quantize_all-quantize-qs-requires-goal {𝓁}
+quantize_all-quantize-qs-requires known =
+    (known.requires.finite.0, known.requires.finite.1 _ _ known.element-x.is,
+      known.requires.small _ _ known.element-x.is)
+
+pub quantize_all-returns-clause-range {𝓁} : needs.quantize_all-returns-clause-range-goal {𝓁}
+quantize_all-returns-clause-range known i q at =
+    known.loop-i.invariant.1 i q
+      (omega only (at_bound known.loop-i.qs i at, known.ranges-loop-i.qs-length, known.loop-i-test.is)) at
+
+pub quantize_all-returns-clause-near {𝓁} : needs.quantize_all-returns-clause-near-goal {𝓁}
+quantize_all-returns-clause-near known i v q at_x at =
+    (known.loop-i.invariant.2 i v q
+      (omega only (at_bound known.loop-i.qs i at, known.ranges-loop-i.qs-length, known.loop-i-test.is)) at_x at).0
+
+pub quantize_all-returns-clause-exact {𝓁} : needs.quantize_all-returns-clause-exact-goal {𝓁}
+quantize_all-returns-clause-exact known i v q at_x at =
+    (known.loop-i.invariant.2 i v q
+      (omega only (at_bound known.loop-i.qs i at, known.ranges-loop-i.qs-length, known.loop-i-test.is)) at_x at).1
+
+-- ---- sums
+
+i8_size : (q : ℤ) → negsuc 127 ≤ℤ q → q ≤ℤ pos 127 → magnitude q ≤ 128
+i8_size (pos n) l h = omega only h.by_parts
+i8_size (negsuc n) l h = omega only l.by_parts
+
+fits_i16 : (q : ℤ) → magnitude q ≤ 32767 → (negsuc 32767 ≤ℤ q) × (q ≤ℤ pos 32767)
+fits_i16 (pos n) h = grind
+fits_i16 (negsuc n) h = grind
+
+pub sums-cast-sum {𝓁} : needs.sums-cast-sum-goal {𝓁}
+sums-cast-sum known =
+    fits_i16 known.element-qs.value (omega only (i8_size _ known.ranges-qs.value.0 known.ranges-qs.value.1))
+
+pub sums-overflow_add-sum {𝓁} : needs.sums-overflow_add-sum-goal {𝓁}
+sums-overflow_add-sum known =
+    fits_i16 _ (omega only (
+      fits_next known.loop-k.sum known.element-qs.value known.loop-k.k known.loop-k.invariant.2
+        (i8_size _ known.ranges-qs.value.0 known.ranges-qs.value.1),
+      known.loop-k-test.is))
+
+pub sums-loop-k-preserved {𝓁} : needs.sums-loop-k-preserved-goal {𝓁}
+sums-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let l = drop (16 * known.loop-j.j) known.args.qs.now in
+    let old = known.loop-k.invariant in
+    let q = known.element-qs.value in
+    let size = i8_size q known.ranges-qs.value.0 known.ranges-qs.value.1 in
+    let at : At l k q = at_drop known.args.qs.now (16 * known.loop-j.j) k ∙ known.element-qs.is in
+    let next : suc k ≡ known.k.result = omega only known.k.is in
+    subst (λ (s : ℤ). (known.k.result ≤ 16) × (s ≡ sum (take known.k.result l)) × (magnitude s ≤ 128 * known.k.result))
+      (sym known.sum.is)
+      (subst (λ (n : ℕ). (n ≤ 16) × (known.loop-k.sum +ℤ q ≡ sum (take n l)) × (magnitude (known.loop-k.sum +ℤ q) ≤ 128 * n)) next
+        (omega only known.loop-k-test.is,
+          ap (λ s. s +ℤ q) old.1 ∙ sym (sum-next l k q at),
+          fits_next known.loop-k.sum q k old.2 size))
+
+pub sums-loop-j-preserved {𝓁} : needs.sums-loop-j-preserved-goal {𝓁}
+sums-loop-j-preserved known =
+    let j = known.loop-j.j in
+    let s = known.loop-k.sum in
+    let full : known.loop-k.k ≡ 16 = omega only (known.loop-k.invariant.0, known.loop-k-test.is) in
+    let is : s ≡ sum (take 16 (drop (16 * j) known.args.qs.now)) =
+      known.loop-k.invariant.1 ∙ ap (λ (n : ℕ). sum (take n (drop (16 * j) known.args.qs.now))) full in
+    subst (λ (n : ℕ). (n ≤ 16) × ((i : ℕ) → i < n → At (set known.loop-j.bsums j s) i (sum (take 16 (drop (16 * i) known.args.qs.now)))))
+      (sym known.j.is)
+      (omega only known.loop-j-test.is,
+        write_next (λ i. sum (take 16 (drop (16 * i) known.args.qs.now))) known.loop-j.bsums j s
+          known.loop-j.invariant.1 (omega only (known.loop-j-test.is, known.ranges-loop-j.bsums-length)) is)
+
+pub sums-returns {𝓁} : needs.sums-returns-goal {𝓁}
+sums-returns known j l = known.loop-j.invariant.1 j (omega only (l, known.loop-j-test.is))
+
+-- ---- quantize
+
+parts {𝓁} : (known : needs.quantize-known-1 {𝓁}) → InRange known.cast.result × IsNear known.args.iscale known.args.v known.cast.result
+    × (known.cast.result ≡ computed_quant known.args.iscale known.args.v)
+parts known =
+    quantized known.args.iscale known.args.v known.round_ties_even-whole.result known.cast.result known.requires.0
+      known.requires.1 known.requires.2 known.round_ties_even-whole.ensures.value known.cast.ensures.value
+
+pub quantize-returns-clause-range {𝓁} : needs.quantize-returns-clause-range-goal {𝓁}
+quantize-returns-clause-range known = (parts known).0
+
+pub quantize-returns-clause-near {𝓁} : needs.quantize-returns-clause-near-goal {𝓁}
+quantize-returns-clause-near known = (parts known).1
+
+pub quantize-returns-clause-exact {𝓁} : needs.quantize-returns-clause-exact-goal {𝓁}
+quantize-returns-clause-exact known = (parts known).2
+
+-- ---- quantize_block
+
+scaling {𝓁} : (known : needs.quantize_block-known-4 {𝓁})
+    → (tiny <ℚ abs (val known.peak-max.result)) × IsScale known.iscale.result (val known.peak-max.result)
+scaling known =
+    scale_of known.peak-max.result known.iscale.result known.peak-max.range.0 known.peak-max.ensures.finite
+      (subst₂ (λ a b. le a b ≡ false) known.abs.ensures.value known.from_bits.ensures.value known.if-abs-from_bits.is)
+      known.iscale.is
+
+pub quantize_block-returns-then-abs-from_bits {𝓁} : needs.quantize_block-returns-then-abs-from_bits-goal {𝓁}
+quantize_block-returns-then-abs-from_bits known =
+    flushed known.args.x.now known.peak-max.result known.requires.finite known.peak-max.ensures.largest
+      known.peak-max.ensures.finite
+      (subst₂ (λ a b. le a b ≡ true) known.abs.ensures.value known.from_bits.ensures.value known.if-abs-from_bits.is)
+
+pub quantize_block-quantize_all-qs-requires-clause-finite {𝓁} : needs.quantize_block-quantize_all-qs-requires-clause-finite-goal {𝓁}
+quantize_block-quantize_all-qs-requires-clause-finite known = ((scaling known).1.finite, known.requires.finite)
+
+pub quantize_block-quantize_all-qs-requires-clause-small {𝓁} : needs.quantize_block-quantize_all-qs-requires-clause-small-goal {𝓁}
+quantize_block-quantize_all-qs-requires-clause-small known =
+    all_small known.args.x.now known.iscale.result known.peak-max.result known.peak-max.ensures.largest (scaling known).1
+
+pub quantize_block-returns {𝓁} : needs.quantize_block-returns-goal {𝓁}
+quantize_block-returns known =
+    filled known.args.x.now known.peak-max.result known.iscale.result known.quantize_all-qs.result known.sums-bsums.result
+      known.requires.length known.quantize_all-qs.range-length known.sums-bsums.range-length
+      known.peak-max.ensures.largest known.peak-max.ensures.found
+      (scaling known.at-quantize_all-qs-requires-clause-length) known.iscale.range.0
+      known.quantize_all-qs.ensures.range known.quantize_all-qs.ensures.near known.sums-bsums.ensures.value known.iscale.is known.quantize_all-qs.ensures.exact
+
+-- ---- quantize_row
+
+part_is : (x : List Float) (i : ℕ) (part : List Float) → part ≡ between x (256 * i) (256 * i + 256) → part ≡ take 256 (drop (256 * i) x)
+part_is x i part is = 
+    is ∙ drop-take (256 * i) (256 * i + 256) x
+    ∙ ap (λ n. take n (drop (256 * i) x)) {x = 256 * i + 256 - 256 * i} {y = 256} omega
+
+pub quantize_row-loop-i-preserved {𝓁} : needs.quantize_row-loop-i-preserved-goal {𝓁}
+quantize_row-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let x = known.args.x.now in
+    let old = known.loop-i.invariant in
+    let part : known.index.result.now ≡ take 256 (drop (256 * i) x) = part_is x i _ known.index.ensures.value in
+    let Good = λ (j : ℕ) (b : BlockQ8K). IsQuantized (take 256 (drop (256 * j) x)) b.d b.qs b.bsums in
+    subst (λ (n : ℕ). (n ≤ length (set known.loop-i.y i known.quantize_block-y.result))
+        × (length (set known.loop-i.y i known.quantize_block-y.result) ≡ length known.args.y.old)
+        × ((j : ℕ) (b : BlockQ8K) → j < n → At (set known.loop-i.y i known.quantize_block-y.result) j b → Good j b))
+      (sym known.i.is)
+      (omega only (known.loop-i-test.is, known.len.ensures.value, length-set known.loop-i.y i known.quantize_block-y.result),
+        length-set known.loop-i.y i known.quantize_block-y.result ∙ old.1,
+        write Good known.loop-i.y i known.quantize_block-y.result old.2
+          (subst (λ z. IsQuantized z known.quantize_block-y.result.d known.quantize_block-y.result.qs known.quantize_block-y.result.bsums)
+            part known.quantize_block-y.ensures.value))
+
+pub quantize_row-returns-clause-blocks {𝓁} : needs.quantize_row-returns-clause-blocks-goal {𝓁}
+quantize_row-returns-clause-blocks known i b at =
+    let at' : At known.loop-i.y i b = subst (λ y. At y i b) known.end-y at in
+    known.loop-i.invariant.2 i b
+      (omega only (at_bound known.loop-i.y i at', known.loop-i-test.is, known.len.ensures.value)) at'
+
+pub quantize_row-quantize_block-y-requires-clause-finite {𝓁} : needs.quantize_row-quantize_block-y-requires-clause-finite-goal {𝓁}
+quantize_row-quantize_block-y-requires-clause-finite known i v at =
+    known.requires.finite _ v (of_drop _ known.args.x.now i v (of_take 256 _ i v
+      (subst (λ l. At l i v) (part_is known.args.x.now known.loop-i.i _ known.index.ensures.value) at)))
+
+pub main-quantize_row-requires-clause-finite {𝓁} : needs.main-quantize_row-requires-clause-finite-goal {𝓁}
+main-quantize_row-requires-clause-finite known i v at = elim (at_set _ 300 i _ at) [
+  | inl (_, e) ↦ subst IsFinite (sym e) tt
+  | inr (_, at1) ↦ elim (at_set _ 3 i _ at1) [
+      | inl (_, e) ↦ subst IsFinite (sym e) tt
+      | inr (_, at2) ↦ subst IsFinite (sym (at_same 512 i _ v at2)) tt
+    ]
+]

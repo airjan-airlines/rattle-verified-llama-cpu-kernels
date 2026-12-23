@@ -1,0 +1,220 @@
+-- `table_pair`: from the clauses of `sin_cos` to the distance from the cosine and sine of the exact angle.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.core.specs.Lemmas.Numbers.Elementary.OfAngles use cos_bounded, sin_bounded
+from Rattle.core.specs.Lemmas.Numbers.Elementary.OfLogarithms use size_at_most_one
+from Rattle.core.specs.Lemmas.Numbers.Elementary.OfResults use of64
+from Rattle.core.specs.Lemmas.Numbers.Elementary.Weaker use Near64-weaker
+use Rattle.core.specs.Numbers.Elementary as elementary
+from Rattle.core.specs.Numbers.Elementary use Near64, near
+from Rattle.rope.crate.proofs.Errors use Off, Off-abs, Off-widen, fl_off, rounded_off
+from Rattle.rope.crate.proofs.Pair use same_finite
+from Rattle.rope.crate.proofs.Reals use One32, Own, abs_below, own, size_near, size_nonneg, table_off
+from Rattle.rope.specs use IsFrequency, IsUnit, TablePair, angle, cos, sin, table_error, whole
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, canonicalize, fin, inf, nan
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite
+from RattleFloats.Proofs.FloatOps use Gives, InRange, Made, mul_val, round_gives, rounded_made
+from RattleFloats.Proofs.Powers use RoundsWithin-fewer
+from RattleFloats.Proofs.Real use of_abs_le, rat-mul, ℝ_algebra
+from RattleFloats.Proofs.RoundRat use fl-nat
+from RattleFloats.Proofs.Rounding use abs-fl, fl_mono
+from RattleFloats.Proofs.Whole use int, of_int_exact
+from RattleFloats.Rounds use RoundsWithin, real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, of_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, fl, val
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ, ◌≤ℤ◌
+use reals.Analysis.Trig as Trig
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+use reals.Rational.RatLaws as QL
+from reals.Rational.RatLaws use ℚ_algebra
+use reals.Solver.Order as Ord
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The position, which f64 holds exactly
+
+whole_is : (p : ℤ) → int p ≡ whole p
+whole_is (pos _) = refl
+whole_is (negsuc _) = refl
+
+-- The range of an i32
+pub position_size : (p : ℤ) → negsuc (2147483647) ≤ℤ p × p ≤ℤ pos (2147483647) → N.◌≤◌ (magnitude p) (2 ^ 31)
+position_size (pos n) (_, h) = omega only h
+position_size (negsuc n) (h, _) = omega only h
+
+abbrev OwnQ : ℚ → ℚ → Type 0
+OwnQ a q = Q.◌≤◌ q a × Q.◌≤◌ (Q.neg q) a
+
+ownQ : (q : ℚ) → OwnQ (Q.abs q) q
+ownQ q = (Ord.≤-abs ℚ_algebra q, Ord.neg-≤-abs ℚ_algebra q)
+
+whole_size : (p : ℤ) → N.◌≤◌ (magnitude p) (2 ^ 31) → OwnQ (nat (2 ^ 31)) (whole p)
+whole_size (pos n) h =
+    let k = QL.nat_mono n _ h in
+    let z = QL.//_nonneg n 1 in
+    (k, S.lin (k S.& z) (reify S.atom) unfold follows in tt)
+whole_size (negsuc n) h =
+    let k = QL.nat_mono (suc n) _ h in
+    let z = QL.//_nonneg (suc n) 1 in
+    (S.lin (k S.& z) (reify S.atom) unfold follows in tt, S.lin (k S.& z) (reify S.atom) unfold follows in tt)
+
+product_range : (a b : ℚ) → OwnQ (nat (2 ^ 31)) a → OwnQ (nat (2 ^ 900)) b → InRange binary64 (Q.◌*◌ a b)
+product_range a b h k =
+    (S.lin (h.0 S.✕ k.0 S.& h.1 S.✕ k.1 S.& h.0 S.✕ k.1 S.& h.1 S.✕ k.0) (reify S.atom) unfold follows in tt,
+      S.lin (h.0 S.✕ k.0 S.& h.1 S.✕ k.1 S.& h.0 S.✕ k.1 S.& h.1 S.✕ k.0) (reify S.atom) unfold follows in tt)
+
+abbrev pub theta : ℤ → Float → Float
+theta p f = F.mul binary64 (F.of_int binary64 p) f
+
+pub theta_val : (p : ℤ) (f : Float) → N.◌≤◌ (magnitude p) (2 ^ 31) → IsFrequency f
+    → HasVal (theta p f) (fl binary64 (Q.◌*◌ (whole p) (val f)))
+theta_val p f h (finite, small) =
+    let ((good, _), value) = of_int_exact p (omega only h) in
+    let is : val (F.of_int binary64 p) ≡ whole p = value ∙ whole_is p in
+    let k = ownQ (val f) in
+    let own_f : OwnQ (nat (2 ^ 900)) (val f) =
+      (S.lin (k S.& small) (reify S.atom) unfold follows in tt, S.lin (k S.& small) (reify S.atom) unfold follows in tt) in
+    subst (λ z. HasVal (theta p f) (fl binary64 (Q.◌*◌ z (val f)))) is
+      (mul_val binary64 _ f good finite
+        (subst (λ z. InRange binary64 (Q.◌*◌ z (val f))) (sym is) (product_range _ _ (whole_size p h) own_f)))
+
+abbrev Slip : ℝ → ℝ
+Slip t = rat (1 // (2 ^ 53)) * abs t + rat (1 // (2 ^ 1000))
+
+pub theta_off : (p : ℤ) (f : Float) → N.◌≤◌ (magnitude p) (2 ^ 31) → IsFrequency f
+    → Off (Slip (angle p f)) (real (theta p f)) (angle p f)
+theta_off p f h k =
+    let (_, value) = theta_val p f h k in
+    subst (λ z. Off (Slip (angle p f)) (rat z) (angle p f)) (sym value)
+      (subst (λ w. Off (Slip w) (rat (fl binary64 (Q.◌*◌ (whole p) (val f)))) w) (rat-mul (whole p) (val f))
+        (Off-widen _ _ _ _ (more _) (fl_off binary64 _)))
+  where
+    more : (a : ℝ) → rat (1 // (2 ^ 53)) * a + rat (1 // (2 ^ 1075)) ≤ rat (1 // (2 ^ 53)) * a + rat (1 // (2 ^ 1000))
+    more a = lin tt (reify atom) unfold follows in tt
+
+-- ---- `sin_cos`, at a finite argument
+
+abbrev pub Wide : ℝ → ℝ
+Wide w = rat (1 // (2 ^ 51)) * abs w + rat (1 // (2 ^ 1000))
+
+near_off : (y : ℝ) (r : Float) → IsFinite r → Near64 (near y) r → Off (Wide y) (real r) y
+near_off y r finite h =
+    Off-widen _ _ _ _ (more (abs y) (size_nonneg y)) (rounded_off binary64 52 y r within finite)
+  where
+    within : RoundsWithin binary64 52 y r
+    within = elim (Near64-weaker y r h) [
+      | inl it ↦ RoundsWithin-fewer binary64 52 56 y r omega it
+      | inr it ↦ it.1
+    ]
+
+    more : (a : ℝ) → 𝟘 ≤ a
+        → (rat (1 // (2 ^ 52)) + rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 53)) * rat (1 // (2 ^ 52))) * a + rat (1 // (2 ^ 1075))
+          ≤ rat (1 // (2 ^ 51)) * a + rat (1 // (2 ^ 1000))
+    more a h = lin h (reify atom) unfold follows in tt
+
+at_most_one : (w c : Float) → IsFinite w → Near64 (elementary.cos w) c → IsUnit c
+at_most_one w c finite h =
+    let it = cos_bounded binary64 w c finite (of64 _ c h) in (it.0, size_at_most_one c it)
+
+sine_at_most_one : (w s : Float) → IsFinite w → Near64 (elementary.sin w) s → IsUnit s
+sine_at_most_one w s finite h =
+    let it = sin_bounded binary64 w s finite (of64 _ s h) in (it.0, size_at_most_one s it)
+
+cosine_off : (w c : Float) → IsFinite w → IsFinite c → Near64 (elementary.cos w) c
+    → Off (Wide (cos (real w))) (real c) (cos (real w))
+cosine_off (fin s m e) c _ c_fin h = near_off _ c c_fin h
+cosine_off (inf _) _ never _ _ = absurd never
+cosine_off (nan _ _ _) _ never _ _ = absurd never
+
+sine_off : (w s : Float) → IsFinite w → IsFinite s → Near64 (elementary.sin w) s
+    → Off (Wide (sin (real w))) (real s) (sin (real w))
+sine_off (fin s (suc m) e) r _ r_fin h = near_off _ r r_fin h
+sine_off (fin s zero e) r _ _ h =
+    let at : real (fin s zero e) ≡ 𝟘 = ap rat (RattleFloats.Proofs.FloatOps.val-zero s e) in
+    let value : real r ≡ 𝟘 = ap real h ∙ ap rat (RattleFloats.Proofs.FloatOps.val-zero s (pos 0)) in
+    let exact : sin (real (fin s zero e)) ≡ 𝟘 = ap sin at ∙ Trig.sin-zero in
+    same _ _ _ value exact (size_nonneg _)
+  where
+    same : (r y a : ℝ) → r ≡ 𝟘 → y ≡ 𝟘 → 𝟘 ≤ a → Off (rat (1 // (2 ^ 51)) * a + rat (1 // (2 ^ 1000))) r y
+    same r y a h k A =
+        (lin (of_≡ h & of_≡ k & A) (reify atom) unfold follows in tt,
+          lin (of_≡ h & of_≡ k & A) (reify atom) unfold follows in tt)
+sine_off (inf _) _ never _ _ = absurd never
+sine_off (nan _ _ _) _ never _ _ = absurd never
+
+-- ---- The cast of a number of at most 1 in size
+
+pub cast_unit : (g : Float) → IsUnit g
+    → HasVal (F.rounded binary32 g) (fl binary32 (val g)) × IsUnit (F.rounded binary32 g)
+cast_unit g (finite, unit) =
+    let k = ownQ (val g) in
+    let range : InRange binary32 (val g) =
+      (S.lin (k S.& unit) (reify S.atom) unfold follows in tt, S.lin (k S.& unit) (reify S.atom) unfold follows in tt) in
+    let it = gives binary32 _ _ (rounded_made binary32 g finite) (inl range) in
+    let small : Q.◌≤◌ (Q.abs (fl binary32 (val g))) Q.𝟙 =
+      subst (λ z. Q.◌≤◌ z Q.𝟙) (sym (abs-fl binary32 (val g)))
+        (subst (λ z. Q.◌≤◌ (fl binary32 (Q.abs (val g))) z) (fl-nat binary32 1 omega) (fl_mono binary32 _ (nat 1) unit)) in
+    (it, (it.0, subst (λ z. Q.◌≤◌ (Q.abs z) Q.𝟙) (sym it.1) small))
+  where
+    gives : (f : F.Format) (r : Float) (x : ℚ) → Made f r x → Gives f r x
+    gives f r x (s, a, c, C, is, e) =
+        subst (λ z. Gives f z x) (sym is) (subst (λ z. Gives f (F.round f s a c) z) (sym e) (round_gives f s a c C))
+
+-- ---- Both steps. `wave` is `cos` or `sin`.
+
+finish : (wave : ℝ → ℝ)
+    → ((x y δ : ℝ) → x - y ≤± δ → wave x - wave y ≤± δ)
+    → (t : ℝ) (w g : Float)
+    → Off (Slip t) (real w) t
+    → IsUnit g
+    → Off (Wide (wave (real w))) (real g) (wave (real w))
+    → abs (real (F.rounded binary32 g) - wave t) ≤ table_error (wave t) t
+finish wave lipschitz t w g slip unit h =
+    let moved = back _ _ _ (lipschitz (real w) t (Slip t) (apart _ _ _ slip)) in
+    let v = wave t in
+    let u = wave (real w) in
+    let small = abs_below _ _ (size_near u v (abs v) (Slip t) (own v) moved) in
+    let large = abs_below _ _ (size_near (real g) u (abs u) (Wide u) (own u) h) in
+    Off-abs _ _ _ (
+      table_off v (abs v) (abs u) (real g) _ (abs (real g)) (abs t) (size_nonneg v) (size_nonneg t) small u moved h
+        (subst (λ z. Off (One32 (abs (real g))) (rat z) (real g)) (sym (cast_unit g unit).0.1) (fl_off binary32 (val g)))
+        large)
+  where
+    apart : (a b e : ℝ) → Off e a b → a - b ≤± e
+    apart a b e h = (lin (h.1) (reify atom) unfold follows in tt, lin (h.0) (reify atom) unfold follows in tt)
+
+    back : (a b e : ℝ) → a - b ≤± e → Off e a b
+    back a b e h = (lin (h.1) (reify atom) unfold follows in tt, lin (h.0) (reify atom) unfold follows in tt)
+
+-- w is the computed angle, c' and s' the f64 results, and c and s the code's.
+pub table_near : (p : ℤ) (f w c' s' c s : Float)
+    → N.◌≤◌ (magnitude p) (2 ^ 31)
+    → canonicalize w ≡ F.mul binary64 (F.of_int binary64 p) (canonicalize f)
+    → Near64 (elementary.cos w) c'
+    → Near64 (elementary.sin w) s'
+    → canonicalize c ≡ F.rounded binary32 c'
+    → canonicalize s ≡ F.rounded binary32 s'
+    → TablePair p f c s
+table_near p f w c' s' c s range w_is c_near s_near c_is s_is k =
+    let (own, _) = theta_val p f range k in
+    let same : w ≡ theta p f =
+      same_finite w _ (w_is ∙ ap (F.mul binary64 (F.of_int binary64 p)) (canonicalize_finite f k.0)) own in
+    let w_fin = subst IsFinite (sym same) own in
+    let slip = subst (λ z. Off (Slip (angle p f)) (real z) (angle p f)) (sym same) (theta_off p f range k) in
+    let cu = at_most_one w c' w_fin c_near in
+    let su = sine_at_most_one w s' w_fin s_near in
+    let cc = (cast_unit c' cu).1 in
+    let ss = (cast_unit s' su).1 in
+    let c_same = same_finite c _ c_is cc.0 in
+    let s_same = same_finite s _ s_is ss.0 in
+    (subst IsUnit (sym c_same) cc, subst IsUnit (sym s_same) ss,
+      subst (λ z. abs (real z - cos (angle p f)) ≤ table_error (cos (angle p f)) (angle p f)) (sym c_same)
+        (finish cos Trig.cos_lipschitz _ w c' slip cu (cosine_off w c' w_fin cu.0 c_near)),
+      subst (λ z. abs (real z - sin (angle p f)) ≤ table_error (sin (angle p f)) (angle p f)) (sym s_same)
+        (finish sin Trig.sin_lipschitz _ w s' slip su (sine_off w s' w_fin su.0 s_near)))

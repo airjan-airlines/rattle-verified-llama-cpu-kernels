@@ -1,0 +1,151 @@
+-- What RoPE is over the reals, and how near the floats have to be to it.
+from Prim.Native.Nat use suc, ℕ, ◌+◌ as ◌+ℕ◌, ◌*◌ as ◌*ℕ◌, ◌^◌
+from RattleFloats.Rounds use real
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Float use Float, binary32, canonicalize
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.List use get_elem?, length
+use reals.Analysis.Trig as Trig
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, rat, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ---- The exact angle, and the exact rotation
+
+-- a whole number as a rational
+abbrev pub whole : ℤ → ℚ
+whole (pos n) = nat n
+whole (negsuc n) = Q.neg (nat (suc n))
+
+-- p * f, for the position p and the float f that is given as the pair's frequency. Nothing is rounded.
+abbrev pub angle : ℤ → Float → ℝ
+angle p f = rat (whole p) * real f
+
+abbrev pub cos : ℝ → ℝ
+cos = Trig.cos
+
+abbrev pub sin : ℝ → ℝ
+sin = Trig.sin
+
+-- r is finite, and at most e from the real number y
+abbrev pub Near : ℝ → ℝ → Float → Type 0
+Near e y r = IsFinite r × (abs (real r - y) ≤ e)
+
+-- ---- One pair, for a given c and s
+
+-- The code's operations, for any arguments. A NaN counts as any other NaN.
+abbrev pub times : Float → Float → Float
+times a b = mul binary32 (canonicalize a) (canonicalize b)
+
+abbrev pub Computed : (x0 x1 c s y0 y1 : Float) → Type 0
+Computed x0 x1 c s y0 y1 =
+    (canonicalize y0 ≡ sub binary32 (times x0 c) (times x1 s))
+    × (canonicalize y1 ≡ add binary32 (times x0 s) (times x1 c))
+
+-- a and b are the exact products that are added or subtracted.
+abbrev pub rotation_error : (a b : ℝ) → ℝ
+rotation_error a b =
+    (rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 48))) * (abs a + abs b) + rat (1 // (2 ^ 148))
+
+-- |x0| + |x1| up to 2^127 leaves room for each step. An f32 can be up to 2^128.
+abbrev pub HasRoom : (x0 x1 : Float) → Type 0
+HasRoom x0 x1 =
+    IsFinite x0 × IsFinite x1 × Q.◌≤◌ (Q.◌+◌ (Q.abs (val x0)) (Q.abs (val x1))) (nat (2 ^ 127))
+
+abbrev pub IsUnit : Float → Type 0
+IsUnit c = IsFinite c × Q.◌≤◌ (Q.abs (val c)) Q.𝟙
+
+abbrev pub RotatesNear : (x0 x1 c s y0 y1 : Float) → Type 0
+RotatesNear x0 x1 c s y0 y1 =
+    HasRoom x0 x1
+    → IsUnit c
+    → IsUnit s
+    → Near (rotation_error (real x0 * real c) (real x1 * real s))
+        (real x0 * real c - real x1 * real s) y0
+      × Near (rotation_error (real x0 * real s) (real x1 * real c))
+        (real x0 * real s + real x1 * real c) y1
+
+abbrev pub Rotated : (x0 x1 c s y0 y1 : Float) → Type 0
+Rotated x0 x1 c s y0 y1 = Computed x0 x1 c s y0 y1 × RotatesNear x0 x1 c s y0 y1
+
+-- ---- One pair of the table
+
+-- v is the exact cosine or sine, and t the exact angle.
+abbrev pub table_error : (v t : ℝ) → ℝ
+table_error v t =
+    (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * abs v
+    + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * abs t
+    + rat (1 // (2 ^ 149))
+
+abbrev pub IsFrequency : Float → Type 0
+IsFrequency f = IsFinite f × Q.◌≤◌ (Q.abs (val f)) (nat (2 ^ 900))
+
+abbrev pub TablePair : ℤ → (f c s : Float) → Type 0
+TablePair p f c s =
+    IsFrequency f
+    → IsUnit c
+      × IsUnit s
+      × (abs (real c - cos (angle p f)) ≤ table_error (cos (angle p f)) (angle p f))
+      × (abs (real s - sin (angle p f)) ≤ table_error (sin (angle p f)) (angle p f))
+
+-- ---- One pair, by the exact angle
+
+-- a and b are the exact products, t the exact angle, and x0 and x1 the inputs.
+abbrev pub rope_error : (a b t x0 x1 : ℝ) → ℝ
+rope_error a b t x0 x1 =
+    (rat (3 // (2 ^ 24)) + rat (1 // (2 ^ 46))) * (abs a + abs b)
+    + ((rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 74))) * abs t + rat (1 // (2 ^ 148))) * (abs x0 + abs x1)
+    + rat (1 // (2 ^ 148))
+
+abbrev pub RopePair : ℤ → (f x0 x1 y0 y1 : Float) → Type 0
+RopePair p f x0 x1 y0 y1 =
+    IsFrequency f
+    → HasRoom x0 x1
+    → let t = angle p f in
+      Near (rope_error (real x0 * cos t) (real x1 * sin t) t (real x0) (real x1))
+        (real x0 * cos t - real x1 * sin t) y0
+      × Near (rope_error (real x0 * sin t) (real x1 * cos t) t (real x0) (real x1))
+        (real x0 * sin t + real x1 * cos t) y1
+
+-- ---- Slices. Pair k is at 2 k and 2 k + 1.
+
+abbrev pub Even : ℕ → Type 0
+Even n = (m : ℕ) × (n ≡ 2 *ℕ m)
+
+abbrev pub IsTable : ℤ → (fs table : List Float) → Type 0
+IsTable p fs table =
+    (length table ≡ 2 *ℕ length fs)
+    × ((k : ℕ) (f c s : Float)
+      → get_elem? fs k ≡ some f
+      → get_elem? table (2 *ℕ k) ≡ some c
+      → get_elem? table (2 *ℕ k +ℕ 1) ≡ some s
+      → TablePair p f c s)
+
+abbrev pub IsRotated : (xs table ys : List Float) → Type 0
+IsRotated xs table ys =
+    (length ys ≡ length xs)
+    × ((k : ℕ) (x0 x1 c s y0 y1 : Float)
+      → get_elem? xs (2 *ℕ k) ≡ some x0
+      → get_elem? xs (2 *ℕ k +ℕ 1) ≡ some x1
+      → get_elem? table (2 *ℕ k) ≡ some c
+      → get_elem? table (2 *ℕ k +ℕ 1) ≡ some s
+      → get_elem? ys (2 *ℕ k) ≡ some y0
+      → get_elem? ys (2 *ℕ k +ℕ 1) ≡ some y1
+      → Rotated x0 x1 c s y0 y1)
+
+abbrev pub IsRope : ℤ → (fs xs ys : List Float) → Type 0
+IsRope p fs xs ys =
+    (length ys ≡ length xs)
+    × ((k : ℕ) (f x0 x1 y0 y1 : Float)
+      → get_elem? fs k ≡ some f
+      → get_elem? xs (2 *ℕ k) ≡ some x0
+      → get_elem? xs (2 *ℕ k +ℕ 1) ≡ some x1
+      → get_elem? ys (2 *ℕ k) ≡ some y0
+      → get_elem? ys (2 *ℕ k +ℕ 1) ≡ some y1
+      → RopePair p f x0 x1 y0 y1)

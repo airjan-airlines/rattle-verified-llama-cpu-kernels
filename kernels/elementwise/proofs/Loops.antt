@@ -1,0 +1,114 @@
+-- The pattern "loop over the indices of slices, one written element each", for any relation P of the elements.
+-- `ZippedTo`, `MappedTo` and `UpdatedTo` are the invariants. Here are their start, step and end.
+from RattleGenerated.Prelude use ThisTarget
+mod Loops ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other
+from Rattle.elementwise.crate.invariants use MappedTo, UpdatedTo, ZippedTo
+from Rattle.elementwise.specs use Mapped, Zipped
+from RattleIeee.Float use Float
+from native.List use get_elem?, length, length-set, set
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A B C : Type 0} (P : A → B → C → Type 0) {xs : List A} {ys : List B} where
+  pub zipped_start : (old : List C) (top : ℕ) → top ≡ length old → ZippedTo P 0 top xs ys old old
+  zipped_start old top is = (omega, is, refl, λ _ _ _ _ below. absurd (omega only below))
+
+  -- One turn. `next` is what the code calls i + 1, and `here` is what the written element v satisfies.
+  pub zipped_step : {i top next : ℕ} {old now : List C} {v : C}
+      → ZippedTo P i top xs ys old now
+      → i < top
+      → next ≡ i + 1
+      → ((x : A) (y : B) → get_elem? xs i ≡ some x → get_elem? ys i ≡ some y → P x y v)
+      → ZippedTo P next top xs ys old (set now i v)
+  zipped_step {i} {now} {v} (_, top_is, same_length, before) below next_is here =
+      (omega only (below, next_is), top_is, length-set now i v ∙ same_length,
+        λ j x y z under at_x at_y at_z.
+          elim (at_set now i j v at_z) [
+            | inl (is_i, is_v) ↦
+                subst (P x y) (sym is_v)
+                  (here x y (ap (get_elem? xs) (sym is_i) ∙ at_x) (ap (get_elem? ys) (sym is_i) ∙ at_y))
+            | inr (other, at_old) ↦
+                let earlier : j < i = omega only (under, next_is, other) in
+                before j x y z earlier at_x at_y at_old
+          ])
+
+mod _ {A : Type 0} (P : A → A → Type 0) where
+  pub mapped_start : (old : List A) (top : ℕ) → top ≡ length old → MappedTo P 0 top old old
+  mapped_start old top is =
+      (omega, is, refl, λ _ _ _ below. absurd (omega only below), λ _ _. refl)
+
+  pub mapped_step : {i top next : ℕ} {old now : List A} {v : A}
+      → MappedTo P i top old now
+      → i < top
+      → next ≡ i + 1
+      → ((x : A) → get_elem? now i ≡ some x → P x v)
+      → MappedTo P next top old (set now i v)
+  mapped_step {i} {now} {v} (_, top_is, same_length, before, untouched) below next_is here =
+      (omega only (below, next_is), top_is, length-set now i v ∙ same_length,
+        (λ j x z under at_x at_z.
+          elim (at_set now i j v at_z) [
+            | inl (is_i, is_v) ↦
+                subst (P x) (sym is_v)
+                  (here x (untouched i omega ∙ ap (get_elem? _) (sym is_i) ∙ at_x))
+            | inr (other, at_old) ↦
+                let earlier : j < i = omega only (under, next_is, other) in
+                before j x z earlier at_x at_old
+          ]),
+        λ j from.
+          let other : j ≢ i = λ is. omega only (from, next_is, is) in
+          at_set_other now i j v other ∙ untouched j (omega only (from, next_is)))
+
+mod _ {A B : Type 0} (P : A → B → A → Type 0) {ys : List B} where
+  pub updated_start : (old : List A) (top : ℕ) → top ≡ length old → UpdatedTo P 0 top ys old old
+  updated_start old top is = (zipped_start P old top is, λ _ _. refl)
+
+  -- `here` is about the element that the code reads, in the output as it is now.
+  pub updated_step : {i top next : ℕ} {old now : List A} {v : A}
+      → UpdatedTo P i top ys old now
+      → i < top
+      → next ≡ i + 1
+      → ((x : A) (y : B) → get_elem? now i ≡ some x → get_elem? ys i ≡ some y → P x y v)
+      → UpdatedTo P next top ys old (set now i v)
+  updated_step {i} {now} {v} (before, untouched) below next_is here =
+      (zipped_step P before below next_is (λ x y at_x at_y. here x y (untouched i omega ∙ at_x) at_y),
+        λ j from.
+          let other : j ≢ i = λ is. omega only (from, next_is, is) in
+          at_set_other now i j v other ∙ untouched j (omega only (from, next_is)))
+
+-- The invariant at the end is the postcondition.
+pub zipped_end : (P : Float → Float → Float → Type 0) {i top : ℕ} {xs ys old now : List Float}
+    → ZippedTo P i top xs ys old now
+    → top ≤ i
+    → length xs ≡ length old
+    → length ys ≡ length old
+    → Zipped P xs ys now
+zipped_end P {xs} {ys} {old} {now} (_, top_is, same_length, each) over xs_is ys_is =
+    (same_length ∙ sym xs_is, same_length ∙ sym ys_is,
+      λ j x y z at_x at_y at_z.
+        each j x y z (omega only (at_bound now j at_z, same_length, top_is, over)) at_x at_y at_z)
+
+pub mapped_end : (P : Float → Float → Type 0) {i top : ℕ} {old now : List Float}
+    → MappedTo P i top old now → top ≤ i → Mapped P old now
+mapped_end P {old} {now} (_, top_is, same_length, each, _) over =
+    (same_length,
+      λ j x z at_x at_z. each j x z (omega only (at_bound now j at_z, same_length, top_is, over)) at_x at_z)
+
+-- A fact on every element follows from another one element at a time.
+pub zipped_weaken : (P Q : Float → Float → Float → Type 0) {xs ys zs : List Float}
+    → ((x y z : Float) → P x y z → Q x y z) → Zipped P xs ys zs → Zipped Q xs ys zs
+zipped_weaken _ _ gives (xs_is, ys_is, each) =
+    (xs_is, ys_is, λ j x y z at_x at_y at_z. gives x y z (each j x y z at_x at_y at_z))
+
+pub mapped_weaken : (P Q : Float → Float → Type 0) {old now : List Float}
+    → ((x z : Float) → P x z → Q x z) → Mapped P old now → Mapped Q old now
+mapped_weaken _ _ gives (is, each) = (is, λ j x z at_x at_z. gives x z (each j x z at_x at_z))
+
+-- A list has one element at each index.
+pub same_element : {A : Type 0} (xs : List A) (i : ℕ) {x y : A}
+    → get_elem? xs i ≡ some x → get_elem? xs i ≡ some y → x ≡ y
+same_element _ _ at_x at_y = grind_qf only (at_x, at_y)

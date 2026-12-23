@@ -1,0 +1,229 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Ints
+pub mod Real
+pub mod Dots
+pub mod Rows
+pub mod Evidence
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use *ℤ_comm
+from Rattle.vec_dot_q4_k.crate.needs use
+    product-not_nan_mul-result-goal, product-not_nan_mul-result-2-goal, product-returns-goal, vec_dot-loop-i-init-goal, vec_dot-in_bounds-x-goal, vec_dot-in_bounds-y-goal, vec_dot-product-requires-goal, vec_dot-not_nan_add-sums-goal, vec_dot-product-2-requires-goal, vec_dot-not_nan_sub-sumf-goal, vec_dot-overflow_add-i-goal, vec_dot-loop-i-preserved-goal, vec_dot-loop-i-smaller-goal, vec_dot-not_nan_add-result-goal, vec_dot-returns-goal, main-vec_dot-_dot-requires-clause-weights-goal, main-vec_dot-_dot-requires-clause-activations-goal,
+    mins_sum-loop-j-preserved-goal, quants_sum-loop-i-preserved-goal,
+    unpack_quants-loop-i-preserved-goal, unpack_scales-returns-clause-mins-goal,
+    unpack_scales-returns-clause-scales-goal
+from Rattle.vec_dot_q4_k.specs use IsProduct, min_of, nearest, quant, scale, sum
+from Rattle.vec_dot_q4_k.crate.proofs.Ints use
+    AllBytes, below_byte, by_eight, first_mins, first_scales, is_get_or, is_get_orℤ, last_mins, last_scales, magnitude-add,
+    magnitude_product, min_small, quant_small, scale_small, sum_next, unpacked, word_read, word_written, byte_small
+from Rattle.vec_dot_q4_k.crate.proofs.Evidence use each-one, loud_allowed, lowest_allowed
+from Rattle.vec_dot_q4_k.crate.proofs.Real use product_is
+from Rattle.vec_dot_q4_k.crate.proofs.Rows use Mins, Quants, begun, ended, mins_next, not_nan, quants_next
+from RattleIntegers.Integer use magnitude, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌
+from RattleIntegers.Proofs.Integer use magnitude-parts, one_part_zero
+from RattleIeee.Float use Float, binary32, is_nan
+from RattleIeee.Arithmetic use mul
+from RattleTriples.Tests use T
+from std.Bool use Bool, false, not
+from native.List use get_elem?, get_or, length, length-set, set
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub unpack_quants-loop-i-preserved {𝓁} : unpack_quants-loop-i-preserved-goal {𝓁}
+unpack_quants-loop-i-preserved known =
+    let (_, size, before) = known.loop-i.invariant in
+    (grind_qf only (known.i.is, known.loop-i-test.is),
+      length-set (set known.loop-i.a known.at.result (bit_and known.element-q4.value 15)) (known.at.result + 32) (known.element-q4.value / 16)
+      ∙ length-set known.loop-i.a known.at.result (bit_and known.element-q4.value 15) ∙ size,
+      λ k small next. unpacked known.args.q4.now known.loop-i.a known.loop-i.i known.element-q4.value known.at.result
+        known.loop-i-test.is size known.element-q4.is known.at.is before k small (grind_qf only (next, known.i.is)))
+
+pub unpack_scales-returns-clause-scales {𝓁} : unpack_scales-returns-clause-scales-goal {𝓁}
+unpack_scales-returns-clause-scales known =
+    let p = known.args.packed.now in
+    let bytes : AllBytes p = known.ranges.packed-items in
+    let small = λ (j : ℕ). below_byte (scale p j) (scale_small p bytes j) in
+    let u0 = word_read p 0 known.from_le_bytes-u0.result known.element-packed.value known.element-packed-2.value known.element-packed-3.value known.element-packed-4.value
+      known.from_le_bytes-u0.ensures.value.0 known.element-packed.is known.element-packed-2.is known.element-packed-3.is known.element-packed-4.is in
+    let u1 = word_read p 4 known.from_le_bytes-u1.result known.element-packed-5.value known.element-packed-6.value known.element-packed-7.value known.element-packed-8.value
+      known.from_le_bytes-u1.ensures.value.0 known.element-packed-5.is known.element-packed-6.is known.element-packed-7.is known.element-packed-8.is in
+    let u2 = word_read p 8 known.from_le_bytes-u2.result known.element-packed-9.value known.element-packed-10.value known.element-packed-11.value known.element-packed-12.value
+      known.from_le_bytes-u2.ensures.value.0 known.element-packed-9.is known.element-packed-10.is known.element-packed-11.is known.element-packed-12.is in
+    let front = word_written known.to_le_bytes.result known.s0.result (scale p 0) (scale p 1) (scale p 2) (scale p 3)
+      known.element-s0.value known.element-s0-2.value known.element-s0-3.value known.element-s0-4.value
+      known.to_le_bytes.ensures.value (known.s0.is ∙ first_scales p bytes _ _ _ u0 u1 u2)
+      (small 0, small 1, small 2, small 3) (known.element-s0.is, known.element-s0-2.is, known.element-s0-3.is, known.element-s0-4.is) in
+    let back = word_written known.to_le_bytes-2.result known.s1.result (scale p 4) (scale p 5) (scale p 6) (scale p 7)
+      known.element-s1.value known.element-s1-2.value known.element-s1-3.value known.element-s1-4.value
+      known.to_le_bytes-2.ensures.value (known.s1.is ∙ last_scales p bytes _ _ _ u0 u1 u2)
+      (small 4, small 5, small 6, small 7) (known.element-s1.is, known.element-s1-2.is, known.element-s1-3.is, known.element-s1-4.is) in
+    by_eight (λ j. get_or [ known.element-s0.value, known.element-s0-2.value, known.element-s0-3.value, known.element-s0-4.value, known.element-s1.value, known.element-s1-2.value, known.element-s1-3.value, known.element-s1-4.value ] j 0 ≡ scale p j)
+      front.0 front.1 front.2 front.3 back.0 back.1 back.2 back.3
+
+pub unpack_scales-returns-clause-mins {𝓁} : unpack_scales-returns-clause-mins-goal {𝓁}
+unpack_scales-returns-clause-mins known =
+    let p = known.args.packed.now in
+    let bytes : AllBytes p = known.ranges.packed-items in
+    let small = λ (j : ℕ). below_byte (min_of p j) (min_small p bytes j) in
+    let u0 = word_read p 0 known.from_le_bytes-u0.result known.element-packed.value known.element-packed-2.value known.element-packed-3.value known.element-packed-4.value
+      known.from_le_bytes-u0.ensures.value.0 known.element-packed.is known.element-packed-2.is known.element-packed-3.is known.element-packed-4.is in
+    let u1 = word_read p 4 known.from_le_bytes-u1.result known.element-packed-5.value known.element-packed-6.value known.element-packed-7.value known.element-packed-8.value
+      known.from_le_bytes-u1.ensures.value.0 known.element-packed-5.is known.element-packed-6.is known.element-packed-7.is known.element-packed-8.is in
+    let u2 = word_read p 8 known.from_le_bytes-u2.result known.element-packed-9.value known.element-packed-10.value known.element-packed-11.value known.element-packed-12.value
+      known.from_le_bytes-u2.ensures.value.0 known.element-packed-9.is known.element-packed-10.is known.element-packed-11.is known.element-packed-12.is in
+    let front = word_written known.to_le_bytes-3.result known.m0.result (min_of p 0) (min_of p 1) (min_of p 2) (min_of p 3)
+      known.element-m0.value known.element-m0-2.value known.element-m0-3.value known.element-m0-4.value
+      known.to_le_bytes-3.ensures.value (known.m0.is ∙ first_mins p bytes _ _ _ u0 u1 u2)
+      (small 0, small 1, small 2, small 3) (known.element-m0.is, known.element-m0-2.is, known.element-m0-3.is, known.element-m0-4.is) in
+    let back = word_written known.to_le_bytes-4.result known.m1.result (min_of p 4) (min_of p 5) (min_of p 6) (min_of p 7)
+      known.element-m1.value known.element-m1-2.value known.element-m1-3.value known.element-m1-4.value
+      known.to_le_bytes-4.ensures.value (known.m1.is ∙ last_mins p bytes _ _ _ u0 u1 u2)
+      (small 4, small 5, small 6, small 7) (known.element-m1.is, known.element-m1-2.is, known.element-m1-3.is, known.element-m1-4.is) in
+    by_eight (λ j. get_or [ known.element-m0.value, known.element-m0-2.value, known.element-m0-3.value, known.element-m0-4.value, known.element-m1.value, known.element-m1-2.value, known.element-m1-3.value, known.element-m1-4.value ] j 0 ≡ min_of p j)
+      front.0 front.1 front.2 front.3 back.0 back.1 back.2 back.3
+
+pub mins_sum-loop-j-preserved {𝓁} : mins_sum-loop-j-preserved-goal {𝓁}
+mins_sum-loop-j-preserved known =
+    let (_, is, size) = known.loop-j.invariant in
+    let p = known.args.packed.now in
+    let half : known.loop-j.j / 2 < 8 = omega only known.loop-j-test.is in
+    let min_is : known.element-mins.value ≡ min_of p (known.loop-j.j / 2) =
+      sym (is_get_or known.unpack_scales-_scales.result.1 (known.loop-j.j / 2) known.element-mins.value known.element-mins.is) ∙ known.unpack_scales-_scales.ensures.mins (known.loop-j.j / 2) half in
+    let small : known.element-mins.value ≤ 63 =
+      let it = min_small p known.ranges.packed-items (known.loop-j.j / 2) in omega only (it, min_is) in
+    let wide : magnitude known.element-bsums.value ≤ 32768 = omega only (magnitude-parts known.element-bsums.value, one_part_zero known.element-bsums.value, known.ranges-bsums.value.0, known.ranges-bsums.value.1) in
+    let value : known.element-bsums.value *ℤ pos known.element-mins.value
+        ≡ pos (min_of p (known.loop-j.j / 2)) *ℤ get_or known.args.bsums.now known.loop-j.j (pos 0) =
+      *ℤ_comm known.element-bsums.value (pos known.element-mins.value) ∙ λ i. pos (min_is i) *ℤ sym (is_get_orℤ known.args.bsums.now known.loop-j.j known.element-bsums.value known.element-bsums.is) i in
+    let one = magnitude_product known.element-bsums.value (pos known.element-mins.value) 32768 63 wide small in
+    let both = magnitude-add known.loop-j.sum (known.element-bsums.value *ℤ pos known.element-mins.value) in
+    let same = ap magnitude known.sum.is in
+    let count : known.j.result ≡ known.loop-j.j + 1 = known.j.is in
+    (omega only (count, known.loop-j-test.is), sum_next _ known.loop-j.j _ _ _ _ count is value known.sum.is,
+      omega only (same, both, one, size, count))
+
+pub quants_sum-loop-i-preserved {𝓁} : quants_sum-loop-i-preserved-goal {𝓁}
+quants_sum-loop-i-preserved known =
+    let (_, is, size) = known.loop-i.invariant in
+    let p = known.args.packed.now in
+    let n = known.loop-i.i in
+    let part : n / 32 < 8 = omega only known.loop-i-test.is in
+    let scale_is : known.element-scales.value ≡ scale p (n / 32) =
+      sym (is_get_or known.unpack_scales-scales.result.0 (n / 32) known.element-scales.value known.element-scales.is) ∙ known.unpack_scales-scales.ensures.scales (n / 32) part in
+    let quant_is : known.element-a.value ≡ quant known.args.q4.now n =
+      sym (is_get_or known.unpack_quants-a.result n known.element-a.value known.element-a.is) ∙ known.unpack_quants-a.ensures.value n known.loop-i-test.is in
+    let scale_max : known.element-scales.value ≤ 63 =
+      let it = scale_small p known.ranges.packed-items (n / 32) in omega only (it, scale_is) in
+    let quant_max : known.element-a.value ≤ 15 =
+      let it = quant_small known.args.q4.now known.ranges.q4-items n in omega only (it, quant_is) in
+    let wide : magnitude known.element-q8.value ≤ 128 = omega only (magnitude-parts known.element-q8.value, one_part_zero known.element-q8.value, known.ranges-q8.value.0, known.ranges-q8.value.1) in
+    let q = known.element-q8.value *ℤ pos known.element-a.value in
+    let inner = magnitude_product known.element-q8.value (pos known.element-a.value) 128 15 wide quant_max in
+    let one = magnitude_product (pos known.element-scales.value) q 63 1920 scale_max inner in
+    let value : pos known.element-scales.value *ℤ q
+        ≡ pos (scale p (n / 32)) *ℤ (pos (quant known.args.q4.now n) *ℤ get_or known.args.q8.now n (pos 0)) =
+      (λ i. pos (scale_is i) *ℤ *ℤ_comm known.element-q8.value (pos known.element-a.value) i)
+      ∙ λ i. pos (scale p (n / 32)) *ℤ (pos (quant_is i) *ℤ sym (is_get_orℤ known.args.q8.now n known.element-q8.value known.element-q8.is) i) in
+    let both = magnitude-add known.loop-i.sum (pos known.element-scales.value *ℤ q) in
+    let same = ap magnitude known.sum.is in
+    let count : known.i.result ≡ n + 1 = known.i.is in
+    (omega only (count, known.loop-i-test.is), sum_next _ n _ _ _ _ count is value known.sum.is,
+      omega only (same, both, one, size, count))
+
+
+number : {x : Float} → is_nan x ≡ false → T (not (is_nan x))
+number e = subst (λ b. T (not b)) (sym e) tt
+
+whole : (d dy : Float) (s : ℤ) (f : Float) → f ≡ nearest s → IsProduct d dy s (mul binary32 (mul binary32 d dy) (nearest s))
+    → IsProduct d dy s (mul binary32 (mul binary32 d dy) f)
+whole d dy s f is = subst (λ g. IsProduct d dy s (mul binary32 (mul binary32 d dy) g)) (sym is)
+
+pub product-not_nan_mul-result {𝓁} : product-not_nan_mul-result-goal {𝓁}
+product-not_nan_mul-result known =
+    let (d, dy, s) = known.requires in
+    number (not_nan _ (product_is known.args.d known.args.dy known.args.s d dy s).first)
+
+pub product-not_nan_mul-result-2 {𝓁} : product-not_nan_mul-result-2-goal {𝓁}
+product-not_nan_mul-result-2 known =
+    let (d, dy, s) = known.requires in
+    number (not_nan _ (whole known.args.d known.args.dy known.args.s known.nearest.result known.nearest.ensures.value (product_is known.args.d known.args.dy known.args.s d dy s).all).0)
+
+pub product-returns {𝓁} : product-returns-goal {𝓁}
+product-returns known =
+    let (d, dy, s) = known.requires in 
+    whole known.args.d known.args.dy known.args.s known.nearest.result known.nearest.ensures.value (product_is known.args.d known.args.dy known.args.s d dy s).all
+
+pub vec_dot-loop-i-init {𝓁} : vec_dot-loop-i-init-goal {𝓁}
+unfolding RattleFloats.Value.val
+vec_dot-loop-i-init known = 
+    let it = begun known.args.x.now known.args.y.now _ tt refl in (omega, it.0, it.1)
+
+pub vec_dot-in_bounds-x {𝓁} : vec_dot-in_bounds-x-goal {𝓁}
+vec_dot-in_bounds-x known = omega only (known.loop-i-test.is, known.len.ensures.value)
+
+pub vec_dot-in_bounds-y {𝓁} : vec_dot-in_bounds-y-goal {𝓁}
+vec_dot-in_bounds-y known = omega only (known.loop-i-test.is, known.len.ensures.value, known.requires.same_length)
+
+pub vec_dot-product-requires {𝓁} : vec_dot-product-requires-goal {𝓁}
+vec_dot-product-requires known = 
+    ((known.requires.weights known.loop-i.i known.element-x.value known.element-x.is).0, (known.requires.activations known.loop-i.i known.element-y.value known.element-y.is).0, known.quants_sum-quants.ensures.small)
+
+pub vec_dot-not_nan_add-sums {𝓁} : vec_dot-not_nan_add-sums-goal {𝓁}
+vec_dot-not_nan_add-sums known = 
+    number (not_nan _ (quants_next known.args.x.now known.args.y.now known.requires.same_length known.requires.few known.loop-i.i (omega only (known.loop-i-test.is, known.len.ensures.value))
+      known.element-x.value known.element-y.value known.element-x.is known.element-y.is
+      (known.requires.weights known.loop-i.i known.element-x.value known.element-x.is) (known.requires.activations known.loop-i.i known.element-y.value known.element-y.is)
+      known.loop-i.sums known.product.result known.quants_sum-quants.result known.quants_sum-quants.ensures.value known.quants_sum-quants.ensures.small known.product.ensures.value known.loop-i.invariant.1).finite)
+
+pub vec_dot-product-2-requires {𝓁} : vec_dot-product-2-requires-goal {𝓁}
+vec_dot-product-2-requires known = 
+    ((known.requires.weights known.loop-i.i known.element-x.value known.element-x.is).1, (known.requires.activations known.loop-i.i known.element-y.value known.element-y.is).0, known.mins_sum-mins.ensures.small)
+
+pub vec_dot-not_nan_sub-sumf {𝓁} : vec_dot-not_nan_sub-sumf-goal {𝓁}
+vec_dot-not_nan_sub-sumf known = 
+    number (not_nan _ (mins_next known.args.x.now known.args.y.now known.requires.same_length known.requires.few known.loop-i.i (omega only (known.loop-i-test.is, known.len.ensures.value))
+      known.element-x.value known.element-y.value known.element-x.is known.element-y.is
+      (known.requires.weights known.loop-i.i known.element-x.value known.element-x.is) (known.requires.activations known.loop-i.i known.element-y.value known.element-y.is)
+      known.loop-i.sumf known.product-2.result known.mins_sum-mins.result known.mins_sum-mins.ensures.value known.mins_sum-mins.ensures.small known.product-2.ensures.value known.loop-i.invariant.2).finite)
+
+pub vec_dot-overflow_add-i {𝓁} : vec_dot-overflow_add-i-goal {𝓁}
+vec_dot-overflow_add-i known = omega only (known.loop-i-test.is, known.len.ensures.value, known.requires.few, known.wide_words.address_space)
+
+pub vec_dot-loop-i-preserved {𝓁} : vec_dot-loop-i-preserved-goal {𝓁}
+vec_dot-loop-i-preserved known = 
+    let q = quants_next known.args.x.now known.args.y.now known.requires.same_length known.requires.few known.loop-i.i (omega only (known.loop-i-test.is, known.len.ensures.value))
+      known.element-x.value known.element-y.value known.element-x.is known.element-y.is
+      (known.requires.weights known.loop-i.i known.element-x.value known.element-x.is) (known.requires.activations known.loop-i.i known.element-y.value known.element-y.is)
+      known.loop-i.sums known.product.result known.quants_sum-quants.result known.quants_sum-quants.ensures.value known.quants_sum-quants.ensures.small known.product.ensures.value known.loop-i.invariant.1 in
+    let m = mins_next known.args.x.now known.args.y.now known.requires.same_length known.requires.few known.loop-i.i (omega only (known.loop-i-test.is, known.len.ensures.value))
+      known.element-x.value known.element-y.value known.element-x.is known.element-y.is
+      (known.requires.weights known.loop-i.i known.element-x.value known.element-x.is) (known.requires.activations known.loop-i.i known.element-y.value known.element-y.is)
+      known.loop-i.sumf known.product-2.result known.mins_sum-mins.result known.mins_sum-mins.ensures.value known.mins_sum-mins.ensures.small known.product-2.ensures.value known.loop-i.invariant.2 in
+    subst (λ i. i ≤ length known.args.x.now × Quants known.args.x.now known.args.y.now i known.sums.result × Mins known.args.x.now known.args.y.now i known.sumf.result)
+      (sym known.i.is)
+      (omega only (known.loop-i-test.is, known.len.ensures.value),
+        subst (Quants known.args.x.now known.args.y.now (known.loop-i.i + 1)) (sym known.sums.is) q,
+        subst (Mins known.args.x.now known.args.y.now (known.loop-i.i + 1)) (sym known.sumf.is) m)
+
+pub vec_dot-loop-i-smaller {𝓁} : vec_dot-loop-i-smaller-goal {𝓁}
+vec_dot-loop-i-smaller known = omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value)
+
+pub vec_dot-not_nan_add-result {𝓁} : vec_dot-not_nan_add-result-goal {𝓁}
+vec_dot-not_nan_add-result known = 
+    number (not_nan _ (ended known.args.x.now known.args.y.now known.loop-i.sums known.loop-i.sumf known.loop-i.i known.requires.same_length known.requires.few
+      known.requires.activations known.loop-i.invariant.0 (omega only (known.loop-i-test.is, known.len.ensures.value)) known.loop-i.invariant.1 known.loop-i.invariant.2).0)
+
+pub vec_dot-returns {𝓁} : vec_dot-returns-goal {𝓁}
+vec_dot-returns known = 
+    ended known.args.x.now known.args.y.now known.loop-i.sums known.loop-i.sumf known.loop-i.i known.requires.same_length known.requires.few
+      known.requires.activations known.loop-i.invariant.0 (omega only (known.loop-i-test.is, known.len.ensures.value)) known.loop-i.invariant.1 known.loop-i.invariant.2
+
+pub main-vec_dot-_dot-requires-clause-weights {𝓁} : main-vec_dot-_dot-requires-clause-weights-goal {𝓁}
+main-vec_dot-_dot-requires-clause-weights known = each-one _ _ loud_allowed
+
+pub main-vec_dot-_dot-requires-clause-activations {𝓁} : main-vec_dot-_dot-requires-clause-activations-goal {𝓁}
+main-vec_dot-_dot-requires-clause-activations known = each-one _ _ lowest_allowed
+

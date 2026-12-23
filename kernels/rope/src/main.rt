@@ -1,0 +1,120 @@
+//! llama.cpp's RoPE for Llama models: `ggml_rope_cache_init` and `rotate_pairs`, forward, on adjacent pairs.
+
+#![targets("x86_64-linux")]
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+/// One pair of `rotate_pairs`: `(x0 * c - x1 * s, x0 * s + x1 * c)`, each operation rounded to `f32`.
+#[total]
+pub fn rotate_pair(x0: f32, x1: f32, c: f32, s: f32) -> (f32, f32)
+    ensures computed { specs.Computed x0 x1 c s result.0 result.1 }
+    ensures near { specs.RotatesNear x0 x1 c s result.0 result.1 }
+{
+    let a = MaybeNan::<f32>::new(x0);
+    let b = MaybeNan::<f32>::new(x1);
+    let cosine = MaybeNan::<f32>::new(c);
+    let sine = MaybeNan::<f32>::new(s);
+    let first = a * cosine - b * sine;
+    let second = a * sine + b * cosine;
+    (f32::from_bits(first.to_bits()), f32::from_bits(second.to_bits()))
+}
+
+/// The cosine and sine of `position * frequency`, worked out in `f64` and rounded once to `f32`.
+#[total]
+pub fn table_pair(position: i32, frequency: f64) -> (f32, f32)
+    ensures { specs.TablePair position frequency result.0 result.1 }
+{
+    let whole: MaybeNan<f64> = FloatCast::cast(position);
+    let product = whole * MaybeNan::<f64>::new(frequency);
+    let theta = f64::from_bits(product.to_bits());
+    let (sine, cosine) = theta.sin_cos();
+    let c: f32 = FloatCast::cast(cosine);
+    let s: f32 = FloatCast::cast(sine);
+    (c, s)
+}
+
+/// `ggml_rope_cache_init`: `table[2k]` and `table[2k + 1]` are the cosine and sine for pair k.
+#[total]
+pub fn fill_table(table: &mut [f32], position: i32, frequencies: &[f64])
+    requires { length table.old ≡ 2 * length frequencies.now }
+    ensures { specs.IsTable position frequencies.now table.new }
+{
+    let mut k = 0;
+    while k < frequencies.len() {
+        let (c, s) = table_pair(position, frequencies[k]);
+        table[2 * k] = c;
+        table[2 * k + 1] = s;
+        k += 1;
+    }
+}
+
+/// `rotate_pairs` of one row into another.
+#[total]
+pub fn rotate(y: &mut [f32], x: &[f32], table: &[f32])
+    requires even { specs.Even (length x.now) }
+    requires same_y { length y.old ≡ length x.now }
+    requires same_table { length table.now ≡ length x.now }
+    ensures { specs.IsRotated x.now table.now y.new }
+{
+    let mut k = 0;
+    while k < x.len() / 2 {
+        let (y0, y1) = rotate_pair(x[2 * k], x[2 * k + 1], table[2 * k], table[2 * k + 1]);
+        y[2 * k] = y0;
+        y[2 * k + 1] = y1;
+        k += 1;
+    }
+}
+
+/// `rotate_pairs` with `dst = src`, as `ggml_rope_ext_inplace` and ggml's allocator have it.
+#[total]
+pub fn rotate_in_place(x: &mut [f32], table: &[f32])
+    requires even { specs.Even (length x.old) }
+    requires same_table { length table.now ≡ length x.old }
+    ensures { specs.IsRotated x.old table.now x.new }
+{
+    let mut k = 0;
+    while k < x.len() / 2 {
+        let (y0, y1) = rotate_pair(x[2 * k], x[2 * k + 1], table[2 * k], table[2 * k + 1]);
+        x[2 * k] = y0;
+        x[2 * k + 1] = y1;
+        k += 1;
+    }
+}
+
+/// The table for one position, and the rotation of one row by it.
+#[total]
+pub fn rope(y: &mut [f32], x: &[f32], table: &mut [f32], position: i32, frequencies: &[f64])
+    requires same_x { length x.now ≡ 2 * length frequencies.now }
+    requires same_y { length y.old ≡ length x.now }
+    requires same_table { length table.old ≡ length x.now }
+    ensures table { specs.IsTable position frequencies.now table.new }
+    ensures rotated { specs.IsRotated x.now table.new y.new }
+    ensures rope { specs.IsRope position frequencies.now x.now y.new }
+{
+    fill_table(table, position, frequencies);
+    rotate(y, x, table);
+}
+
+/// The same with the row in place.
+#[total]
+pub fn rope_in_place(x: &mut [f32], table: &mut [f32], position: i32, frequencies: &[f64])
+    requires same_x { length x.old ≡ 2 * length frequencies.now }
+    requires same_table { length table.old ≡ length x.old }
+    ensures table { specs.IsTable position frequencies.now table.new }
+    ensures rotated { specs.IsRotated x.old table.new x.new }
+    ensures rope { specs.IsRope position frequencies.now x.old x.new }
+{
+    fill_table(table, position, frequencies);
+    rotate_in_place(x, table);
+}
+
+#[total]
+fn main() {
+    let frequencies: [f64; 2] = [1.0, 0.01];
+    let x: [f32; 4] = [1.0, -2.5, 0.5, 3.0];
+    let mut y: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
+    let mut table: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
+    rope(&mut y, &x, &mut table, 7, &frequencies);
+    rope_in_place(&mut y, &mut table, 131071, &frequencies);
+}

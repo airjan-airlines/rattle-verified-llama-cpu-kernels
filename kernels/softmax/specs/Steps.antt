@@ -1,0 +1,54 @@
+-- What the code's parts promise one another. These repeat the float operations. A caller of `softmax` needs none of them.
+from Prim.Native.Nat use ℕ
+use Rattle.core.specs.Numbers.Elementary as elementary
+from Rattle.core.specs.Numbers.Elementary use Near64
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use le
+from RattleIeee.Convert use rounded
+from RattleIeee.Float use Float, binary32, binary64, canonicalize, fin, inf, is_nan
+from RattleIntegers.Integer use pos
+from native.List use get_elem?, length
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- Without a NaN in the row, m is its largest element, or -∞ if it has none.
+abbrev pub IsLargest : (xs : List Float) (m : Float) → Type 0
+IsLargest xs m =
+    ((i : ℕ) (x : Float) → get_elem? xs i ≡ some x → is_nan x ≡ false)
+    → ((i : ℕ) (x : Float) → get_elem? xs i ≡ some x → le x m ≡ true)
+      × ((m ≡ inf true) ⊎ ((i : ℕ) × (get_elem? xs i ≡ some m)))
+
+-- y is exp(x - m), worked out in f64 and rounded to f32.
+abbrev pub IsPower : (m x y : Float) → Type 0
+IsPower m x y =
+    (p : Float) × Near64 (elementary.exp (sub binary64 (rounded binary64 x) (rounded binary64 m))) p
+    × (canonicalize y ≡ rounded binary32 p)
+
+abbrev pub Powers : (m : Float) (xs ys : List Float) → Type 0
+Powers m xs ys =
+    (length ys ≡ length xs)
+    × ((i : ℕ) (x y : Float) → get_elem? xs i ≡ some x → get_elem? ys i ≡ some y → IsPower m x y)
+
+-- Adding each to s in turn, in f64
+abbrev pub added : (s : Float) → List Float → Float
+added s [] = s
+added s (y ∷ rest) = added (add binary64 s (rounded binary64 y)) rest
+
+abbrev pub plus_zero : Float
+plus_zero = fin false 0 (pos 0)
+
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+-- 1 / s, in f64 and rounded to f32
+abbrev pub IsPart : (s r : Float) → Type 0
+IsPart s r = canonicalize r ≡ rounded binary32 (div binary64 one s)
+
+abbrev pub Scaled : (r : Float) (ys zs : List Float) → Type 0
+Scaled r ys zs =
+    (length zs ≡ length ys)
+    × ((i : ℕ) (y z : Float) → get_elem? ys i ≡ some y → get_elem? zs i ≡ some z
+      → canonicalize z ≡ mul binary32 y r)

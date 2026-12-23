@@ -1,0 +1,77 @@
+-- The table's error and the rotation's error, put together for one pair.
+from Prim.Native.Nat use ◌^◌
+from Rattle.rope.crate.proofs.Errors use Off, Off-abs
+from Rattle.rope.crate.proofs.Reals use
+    Off-neg, Own, abs_below, composed_off, own, product_off, size_near, size_nonneg
+from Rattle.rope.specs use
+    HasRoom, IsFrequency, IsUnit, Near, RopePair, RotatesNear, TablePair, angle, cos, rope_error,
+    rotation_error, sin, table_error
+from RattleFloats.Ieee use Float
+from RattleFloats.Proofs.Real use of_abs_le, ℝ_algebra
+from RattleFloats.Rounds use real
+from RattleFloats.Solve.Real use atom, follows, lin, of_≡, ◌&◌, ◌✕◌
+from RattleIntegers.Integer use ℤ
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.Rat use ◌//◌
+use reals.Solver.Order as Ord
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+off_of : (e a b : ℝ) → abs (a - b) ≤ e → Off e a b
+off_of e a b h = let k = of_abs_le _ _ h in turn a b e k
+  where
+    turn : (a b e : ℝ) → (neg e ≤ a - b) × (a - b ≤ e) → Off e a b
+    turn a b e k = (lin (k.1) (reify atom) unfold follows in tt, lin (k.0) (reify atom) unfold follows in tt)
+
+product_nonneg : (a b : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ a * b
+product_nonneg a b h k = lin (h ✕ k) (reify atom) unfold follows in tt
+
+-- v and w are the exact cosine and sine (or sine and cosine), and v' and w' the table's.
+pub composed : (x z v w v' w' t y : ℝ)
+    → Off (table_error v t) v' v
+    → Off (table_error w t) w' w
+    → Off (rotation_error (x * v') (z * w')) y (x * v' + z * w')
+    → Off (rope_error (x * v) (z * w) t x z) y (x * v + z * w)
+composed x z v w v' w' t y p q r =
+    let X = size_nonneg x in
+    let Z = size_nonneg z in
+    let T = size_nonneg t in
+    let a = product_off v v' x _ (abs x) p (own x) in
+    let b = product_off w w' z _ (abs z) q (own z) in
+    composed_off (x * v) (z * w) (x * v') (z * w') y (abs (x * v)) (abs (z * w)) (abs (x * v')) (abs (z * w'))
+      (abs v) (abs w) (abs t) (abs x) (abs z) (size_nonneg _) (size_nonneg _) X Z (product_nonneg _ _ T X)
+      (product_nonneg _ _ T Z) (Ord.abs-mul ℝ_algebra x v) (Ord.abs-mul ℝ_algebra z w) (own _) (own _) a b
+      (abs_below _ _ (size_near _ _ _ _ (own (x * v)) a)) (abs_below _ _ (size_near _ _ _ _ (own (z * w)) b)) r
+
+-- The same for a difference, where the second product has its sign turned.
+pub composed_difference : (x z v w v' w' t y : ℝ)
+    → Off (table_error v t) v' v
+    → Off (table_error w t) w' w
+    → Off (rotation_error (x * v') (z * w')) y (x * v' - z * w')
+    → Off (rope_error (x * v) (z * w) t x z) y (x * v - z * w)
+composed_difference x z v w v' w' t y p q r =
+    let X = size_nonneg x in
+    let Z = size_nonneg z in
+    let T = size_nonneg t in
+    let a = product_off v v' x _ (abs x) p (own x) in
+    let b = product_off w w' z _ (abs z) q (own z) in
+    let o = own (z * w) in
+    let turned : Own (abs (z * w)) (neg (z * w)) =
+      subst (λ k. Own k (neg (z * w))) (Ord.abs-neg ℝ_algebra (z * w)) (own (neg (z * w))) in
+    composed_off (x * v) (neg (z * w)) (x * v') (neg (z * w')) y (abs (x * v)) (abs (z * w)) (abs (x * v')) (abs (z * w'))
+      (abs v) (abs w) (abs t) (abs x) (abs z) (size_nonneg _) (size_nonneg _) X Z (product_nonneg _ _ T X)
+      (product_nonneg _ _ T Z) (Ord.abs-mul ℝ_algebra x v) (Ord.abs-mul ℝ_algebra z w) (own _) turned a
+      (Off-neg _ _ _ b)
+      (abs_below _ _ (size_near _ _ _ _ (own (x * v)) a)) (abs_below _ _ (size_near _ _ _ _ o b)) r
+
+pub rope_pair : (p : ℤ) (f x0 x1 c s y0 y1 : Float)
+    → TablePair p f c s → RotatesNear x0 x1 c s y0 y1 → RopePair p f x0 x1 y0 y1
+rope_pair p f x0 x1 c s y0 y1 table rotates frequency room =
+    let (cu, su, c_near, s_near) = table frequency in
+    let ((fin0, h0), (fin1, h1)) = rotates room cu su in
+    let C = off_of _ _ _ c_near in
+    let S = off_of _ _ _ s_near in
+    let t = angle p f in
+    ((fin0, Off-abs _ _ _ (composed_difference (real x0) (real x1) (cos t) (sin t) (real c) (real s) t (real y0) C S (off_of _ _ _ h0))),
+      (fin1, Off-abs _ _ _ (composed (real x0) (real x1) (sin t) (cos t) (real s) (real c) t (real y1) S C (off_of _ _ _ h1))))

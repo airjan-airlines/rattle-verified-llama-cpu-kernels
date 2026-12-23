@@ -1,0 +1,222 @@
+from RattleGenerated.Prelude use ThisTarget
+mod GlueGoals ⦃this_target : ThisTarget⦄ where
+-- The answers to the goals of the composition.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.mul_row.crate.needs use
+    dot_q4_k-returns-clause-near-goal,
+    dot_q4_k-returns-clause-near_quantized-goal,
+    dot_q4_k-vec_dot_q4-requires-clause-activations-goal,
+    dot_q4_k-vec_dot_q4-requires-clause-weights-goal,
+    dot_q6_k-returns-clause-near-goal,
+    dot_q6_k-returns-clause-near_quantized-goal,
+    dot_q6_k-vec_dot_q6-requires-clause-activations-goal,
+    dot_q6_k-vec_dot_q6-requires-clause-weights-goal,
+    load_block_q4-loop-i-preserved-goal,
+    load_block_q4-loop-k-preserved-goal,
+    load_block_q6-loop-i-preserved-goal,
+    load_block_q6-loop-j-preserved-goal,
+    load_block_q6-loop-k-preserved-goal,
+    load_half-returns-goal,
+    load_row_q4-loop-b-preserved-goal,
+    load_row_q4-returns-clause-hold-goal,
+    load_row_q6-loop-b-preserved-goal,
+    load_row_q6-returns-clause-hold-goal,
+    main-dot_q4_k-_q4-requires-clause-finite-goal,
+    main-dot_q4_k-_q4-requires-clause-sized-goal,
+    main-dot_q6_k-_q6-requires-clause-finite-goal,
+    main-dot_q6_k-_q6-requires-clause-sized-goal,
+    signed_byte-returns-goal
+from Rattle.mul_row.crate.proofs.D6.Dots use minus_nat
+from Rattle.mul_row.crate.proofs.Glue use activations_fit, at_or, fill, joined
+from Rattle.mul_row.crate.proofs.Glue4 use mass_nonneg, of_bytes, weights_fit
+use Rattle.mul_row.crate.proofs.Glue6 as G6
+from Rattle.mul_row.crate.proofs.Inputs use fits_1, fits_2, fits_3, same_bytes4, same_bytes6, sized_replicate, sized_set
+from Rattle.mul_row.crate.proofs.Q8.Loops use write
+from Rattle.mul_row.specs use Holds4, Holds6, IsNearQuantized4, IsNearQuantized6, mass4, mass6, weight4, weight6
+use Rattle.mul_row.specs.Dot4 as D4
+use Rattle.mul_row.specs.Dot6 as D6
+use Rattle.mul_row.specs.Format4 as F4
+use Rattle.mul_row.specs.Format6 as F6
+from Rattle.mul_row.specs.Quantize use AreQuantized, At
+from Rattle.mul_row.types use BlockQ4K, BlockQ6K
+from RattleIntegers.Integer use difference, pos
+from native.Bool use ltb
+from std.Bool use false, true
+from std.Logic use inl, inr
+from native.List use get_or, length, length-set, set
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub load_half-returns {𝓁} : load_half-returns-goal {𝓁}
+load_half-returns known =
+    let x = known.args.x.now in
+    omega only (at_or x _ 0 _ known.element-x.is, at_or x _ 0 _ known.element-x-2.is)
+
+-- ---- q4_K
+
+pub load_block_q4-loop-i-preserved {𝓁} : load_block_q4-loop-i-preserved-goal {𝓁}
+load_block_q4-loop-i-preserved known =
+    (omega only (known.i.is, known.loop-i-test.is),
+      subst (λ (n : ℕ). (j : ℕ) → j < n → get_or (set known.loop-i.scales known.loop-i.i known.element-w.value) j 0 ≡ F4.byte known.args.w.now known.args.at (4 + j))
+        (sym known.i.is)
+        (fill (λ v. v) 0 (λ j. F4.byte known.args.w.now known.args.at (4 + j)) known.loop-i.scales known.loop-i.i known.element-w.value
+          (omega only (known.loop-i-test.is, known.ranges-loop-i.scales-length))
+          (sym (at_or known.args.w.now _ 0 _ known.element-w.is)) known.loop-i.invariant.1))
+
+pub load_block_q4-loop-k-preserved {𝓁} : load_block_q4-loop-k-preserved-goal {𝓁}
+load_block_q4-loop-k-preserved known =
+    (omega only (known.k.is, known.loop-k-test.is),
+      subst (λ (n : ℕ). (j : ℕ) → j < n → get_or (set known.loop-k.qs known.loop-k.k known.element-w.value) j 0 ≡ F4.byte known.args.w.now known.args.at (16 + j))
+        (sym known.k.is)
+        (fill (λ v. v) 0 (λ j. F4.byte known.args.w.now known.args.at (16 + j)) known.loop-k.qs known.loop-k.k known.element-w.value
+          (omega only (known.loop-k-test.is, known.ranges-loop-k.qs-length))
+          (sym (at_or known.args.w.now _ 0 _ known.element-w.is)) known.loop-k.invariant.1))
+
+pub load_row_q4-loop-b-preserved {𝓁} : load_row_q4-loop-b-preserved-goal {𝓁}
+load_row_q4-loop-b-preserved known =
+    let b = known.loop-b.b in
+    let new = set known.loop-b.blocks b known.load_block_q4-blocks.result in
+    let size = length-set known.loop-b.blocks b known.load_block_q4-blocks.result in
+    subst (λ (n : ℕ). (n ≤ length new) × (length new ≡ length known.args.blocks.old)
+        × ((j : ℕ) (it : BlockQ4K) → j < n → At new j it → Holds4 known.args.w.now (j * 144) it))
+      (sym known.b.is)
+      (omega only (known.loop-b-test.is, known.len.ensures.value, size), size ∙ known.loop-b.invariant.1,
+        write (λ j it. Holds4 known.args.w.now (j * 144) it) known.loop-b.blocks b known.load_block_q4-blocks.result
+          known.loop-b.invariant.2 known.load_block_q4-blocks.ensures.value)
+
+pub load_row_q4-returns-clause-hold {𝓁} : load_row_q4-returns-clause-hold-goal {𝓁}
+load_row_q4-returns-clause-hold known b it at =
+    let at' : At known.loop-b.blocks b it = subst (λ l. At l b it) known.end-blocks at in
+    known.loop-b.invariant.2 b it
+      (omega only (at_bound known.loop-b.blocks b at', known.loop-b-test.is, known.len.ensures.value)) at'
+
+pub dot_q4_k-vec_dot_q4-requires-clause-weights {𝓁} : dot_q4_k-vec_dot_q4-requires-clause-weights-goal {𝓁}
+dot_q4_k-vec_dot_q4-requires-clause-weights known =
+    weights_fit known.args.w.now known.borrow-load_row_q4.new
+      (omega only (known.requires.bytes, known.borrow-load_row_q4.length)) known.requires.finite known.load_row_q4.ensures.hold
+
+pub dot_q4_k-vec_dot_q4-requires-clause-activations {𝓁} : dot_q4_k-vec_dot_q4-requires-clause-activations-goal {𝓁}
+dot_q4_k-vec_dot_q4-requires-clause-activations known =
+    activations_fit known.args.x.now known.borrow-quantize_row.new known.requires.sized known.quantize_row.ensures.blocks
+
+pub dot_q4_k-returns-clause-near_quantized {𝓁} : dot_q4_k-returns-clause-near_quantized-goal {𝓁}
+dot_q4_k-returns-clause-near_quantized known =
+    let ys = known.borrow-quantize_row.new in
+    let fit = activations_fit known.args.x.now ys known.requires.sized known.quantize_row.ensures.blocks in
+    subst (λ y. IsNearQuantized4 known.args.w.now y known.vec_dot_q4.result) (sym known.end-quants)
+      (of_bytes known.args.w.now known.borrow-load_row_q4.new ys known.load_row_q4.ensures.hold
+        (omega only (known.requires.scratch, known.borrow-load_row_q4.length, known.borrow-quantize_row.length))
+        known.vec_dot_q4.result (λ b y at. (fit b y at).1) known.vec_dot_q4.ensures.value)
+
+pub dot_q4_k-returns-clause-near {𝓁} : dot_q4_k-returns-clause-near-goal {𝓁}
+dot_q4_k-returns-clause-near known =
+    let ys = known.borrow-quantize_row.new in
+    let fit = activations_fit known.args.x.now ys known.requires.sized known.quantize_row.ensures.blocks in
+    joined 4 D4.tiny (weight4 known.args.w.now) (mass4 known.args.w.now) known.args.x.now ys known.vec_dot_q4.result
+      (mass_nonneg known.args.w.now) (omega only (known.requires.floats, known.requires.scratch, known.borrow-quantize_row.length))
+      known.quantize_row.ensures.blocks
+      (of_bytes known.args.w.now known.borrow-load_row_q4.new ys known.load_row_q4.ensures.hold
+        (omega only (known.requires.scratch, known.borrow-load_row_q4.length, known.borrow-quantize_row.length))
+        known.vec_dot_q4.result (λ b y at. (fit b y at).1) known.vec_dot_q4.ensures.value)
+
+-- ---- q6_K
+
+pub signed_byte-returns {𝓁} : signed_byte-returns-goal {𝓁}
+signed_byte-returns known =
+    let v = known.args.v in
+    elim known.if-v-lt128.branch [
+      | inl way ↦
+          let test : ltb v 128 ≡ true = grind_qf only way.if-v-lt128.is in ap D4.rational way.value-is ∙ rw test refl
+      | inr way ↦
+          let test : ltb v 128 ≡ false = grind_qf only way.if-v-lt128.is in
+          ap D4.rational way.value-is ∙ rw test (sym (G6.same_rational (difference v 256)) ∙ minus_nat v 256)
+    ]
+
+pub load_block_q6-loop-i-preserved {𝓁} : load_block_q6-loop-i-preserved-goal {𝓁}
+load_block_q6-loop-i-preserved known =
+    (omega only (known.i.is, known.loop-i-test.is),
+      subst (λ (m : ℕ). (n : ℕ) → n < m → get_or (set known.loop-i.ql known.loop-i.i known.element-w.value) n 0 ≡ F6.byte known.args.w.now known.args.at n)
+        (sym known.i.is)
+        (fill (λ v. v) 0 (λ n. F6.byte known.args.w.now known.args.at n) known.loop-i.ql known.loop-i.i known.element-w.value
+          (omega only (known.loop-i-test.is, known.ranges-loop-i.ql-length))
+          (sym (at_or known.args.w.now _ 0 _ known.element-w.is)) known.loop-i.invariant.1))
+
+pub load_block_q6-loop-j-preserved {𝓁} : load_block_q6-loop-j-preserved-goal {𝓁}
+load_block_q6-loop-j-preserved known =
+    (omega only (known.j.is, known.loop-j-test.is),
+      subst (λ (m : ℕ). (n : ℕ) → n < m → get_or (set known.loop-j.qh known.loop-j.j known.element-w.value) n 0 ≡ F6.byte known.args.w.now known.args.at (128 + n))
+        (sym known.j.is)
+        (fill (λ v. v) 0 (λ n. F6.byte known.args.w.now known.args.at (128 + n)) known.loop-j.qh known.loop-j.j known.element-w.value
+          (omega only (known.loop-j-test.is, known.ranges-loop-j.qh-length))
+          (sym (at_or known.args.w.now _ 0 _ known.element-w.is)) known.loop-j.invariant.1))
+
+pub load_block_q6-loop-k-preserved {𝓁} : load_block_q6-loop-k-preserved-goal {𝓁}
+load_block_q6-loop-k-preserved known =
+    (omega only (known.k.is, known.loop-k-test.is),
+      subst (λ (m : ℕ). (n : ℕ) → n < m → D4.rational (get_or (set known.loop-k.scales known.loop-k.k known.signed_byte-scales.result) n (pos 0)) ≡ F6.signed_byte (F6.byte known.args.w.now known.args.at (192 + n)))
+        (sym known.k.is)
+        (fill D4.rational (pos 0) (λ n. F6.signed_byte (F6.byte known.args.w.now known.args.at (192 + n))) known.loop-k.scales known.loop-k.k known.signed_byte-scales.result
+          (omega only (known.loop-k-test.is, known.ranges-loop-k.scales-length))
+          (known.signed_byte-scales.ensures.value ∙ ap F6.signed_byte (sym (at_or known.args.w.now _ 0 _ known.element-w.is))) known.loop-k.invariant.1))
+
+pub load_row_q6-loop-b-preserved {𝓁} : load_row_q6-loop-b-preserved-goal {𝓁}
+load_row_q6-loop-b-preserved known =
+    let b = known.loop-b.b in
+    let new = set known.loop-b.blocks b known.load_block_q6-blocks.result in
+    let size = length-set known.loop-b.blocks b known.load_block_q6-blocks.result in
+    subst (λ (n : ℕ). (n ≤ length new) × (length new ≡ length known.args.blocks.old)
+        × ((j : ℕ) (it : BlockQ6K) → j < n → At new j it → Holds6 known.args.w.now (j * 210) it))
+      (sym known.b.is)
+      (omega only (known.loop-b-test.is, known.len.ensures.value, size), size ∙ known.loop-b.invariant.1,
+        write (λ j it. Holds6 known.args.w.now (j * 210) it) known.loop-b.blocks b known.load_block_q6-blocks.result
+          known.loop-b.invariant.2 known.load_block_q6-blocks.ensures.value)
+
+pub load_row_q6-returns-clause-hold {𝓁} : load_row_q6-returns-clause-hold-goal {𝓁}
+load_row_q6-returns-clause-hold known b it at =
+    let at' : At known.loop-b.blocks b it = subst (λ l. At l b it) known.end-blocks at in
+    known.loop-b.invariant.2 b it
+      (omega only (at_bound known.loop-b.blocks b at', known.loop-b-test.is, known.len.ensures.value)) at'
+
+pub dot_q6_k-vec_dot_q6-requires-clause-weights {𝓁} : dot_q6_k-vec_dot_q6-requires-clause-weights-goal {𝓁}
+dot_q6_k-vec_dot_q6-requires-clause-weights known =
+    G6.weights_fit known.args.w.now known.borrow-load_row_q6.new
+      (omega only (known.requires.bytes, known.borrow-load_row_q6.length)) known.requires.finite known.load_row_q6.ensures.hold
+
+pub dot_q6_k-vec_dot_q6-requires-clause-activations {𝓁} : dot_q6_k-vec_dot_q6-requires-clause-activations-goal {𝓁}
+dot_q6_k-vec_dot_q6-requires-clause-activations known =
+    λ b y at. (activations_fit known.args.x.now known.borrow-quantize_row.new known.requires.sized known.quantize_row.ensures.blocks b y at).0
+
+pub dot_q6_k-returns-clause-near_quantized {𝓁} : dot_q6_k-returns-clause-near_quantized-goal {𝓁}
+dot_q6_k-returns-clause-near_quantized known =
+    let ys = known.borrow-quantize_row.new in
+    subst (λ y. IsNearQuantized6 known.args.w.now y known.vec_dot_q6.result) (sym known.end-quants)
+      (G6.of_bytes known.args.w.now known.borrow-load_row_q6.new ys known.load_row_q6.ensures.hold
+        (omega only (known.requires.scratch, known.borrow-load_row_q6.length, known.borrow-quantize_row.length))
+        known.vec_dot_q6.result known.vec_dot_q6.ensures.value)
+
+pub dot_q6_k-returns-clause-near {𝓁} : dot_q6_k-returns-clause-near-goal {𝓁}
+dot_q6_k-returns-clause-near known =
+    let ys = known.borrow-quantize_row.new in
+    joined 3 D6.tiny (weight6 known.args.w.now) (mass6 known.args.w.now) known.args.x.now ys known.vec_dot_q6.result
+      (G6.mass_nonneg known.args.w.now) (omega only (known.requires.floats, known.requires.scratch, known.borrow-quantize_row.length))
+      known.quantize_row.ensures.blocks
+      (G6.of_bytes known.args.w.now known.borrow-load_row_q6.new ys known.load_row_q6.ensures.hold
+        (omega only (known.requires.scratch, known.borrow-load_row_q6.length, known.borrow-quantize_row.length))
+        known.vec_dot_q6.result known.vec_dot_q6.ensures.value)
+
+-- ---- main
+
+pub main-dot_q4_k-_q4-requires-clause-finite {𝓁} : main-dot_q4_k-_q4-requires-clause-finite-goal {𝓁}
+main-dot_q4_k-_q4-requires-clause-finite known = same_bytes4 288 165 omega
+
+pub main-dot_q4_k-_q4-requires-clause-sized {𝓁} : main-dot_q4_k-_q4-requires-clause-sized-goal {𝓁}
+main-dot_q4_k-_q4-requires-clause-sized known =
+    sized_set _ 300 _ fits_3 (sized_set _ 3 _ fits_2 (sized_replicate 512 _ fits_1))
+
+pub main-dot_q6_k-_q6-requires-clause-finite {𝓁} : main-dot_q6_k-_q6-requires-clause-finite-goal {𝓁}
+main-dot_q6_k-_q6-requires-clause-finite known = same_bytes6 420 165 omega
+
+pub main-dot_q6_k-_q6-requires-clause-sized {𝓁} : main-dot_q6_k-_q6-requires-clause-sized-goal {𝓁}
+main-dot_q6_k-_q6-requires-clause-sized known =
+    sized_set _ 300 _ fits_3 (sized_set _ 3 _ fits_2 (sized_replicate 512 _ fits_1))

@@ -1,0 +1,385 @@
+-- Is the spec strong enough, and can it be met? No contract rests on this file.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌ as ◌*ℕ◌, ◌<◌
+from Rattle.elementwise.crate.proofs.Values use
+    product_rounds, product_sign, product_special, sum_rounds, sum_sign, sum_special
+from Rattle.elementwise.specs use
+    IsProduct, IsSum, Mapped, ProductRounds, ProductSign, ProductSpecial, Rounds, ScaledBy,
+    SumRounds, SumSign, SumSpecial, Zipped, differ
+from RattleFloats.Proofs.FloatOps use val-zero
+from RattleFloats.Proofs.Fractions use //_pos
+from RattleFloats.Proofs.Rounding use fl_error
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Value use IsFinite, fl, underflow_error, unit_error, val
+use RattleIeee.Arithmetic
+from RattleIeee.Arithmetic use add, mul, sum
+from RattleIeee.Float use Float, binary32, canonical_nan, canonicalize, down, fin, inf, is_nan, nan, up
+from RattleIeee.Round use round
+from RattleIntegers.Integer use negsuc, pos
+from RattleSep.Proofs.Ieee.Nan use Canonical, add_canonical, mul_canonical
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from reals.Rational.Rat use abs, ℚ, 𝟘, ◌+◌, ◌-◌, ◌*◌, ◌//◌, ◌≤◌
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- It can be met: at every input of equal lengths, the scalar loop's result meets every clause.
+
+-- The loop on lists, `f` being `add binary32` or `mul binary32`.
+abbrev pub each : (Float → Float → Float) → List Float → List Float → List Float
+each f [] _ = []
+each f (_ ∷ _) [] = []
+each f (x ∷ xs) (y ∷ ys) = f x y ∷ each f xs ys
+
+pub each_meets : (f : Float → Float → Float) (P : Float → Float → Float → Type 0)
+    → ((x y : Float) → P x y (f x y))
+    → (xs ys : List Float) → length xs ≡ length ys → Zipped P xs ys (each f xs ys)
+each_meets _ _ _ [] [] _ = (refl, refl, λ _ _ _ _ never _ _. absurd (grind_qf only never))
+each_meets _ _ _ [] (_ ∷ _) never = absurd (omega only never)
+each_meets _ _ _ (_ ∷ _) [] never = absurd (omega only never)
+each_meets f P holds (x ∷ xs) (y ∷ ys) same =
+    let (one, two, rest) = each_meets f P holds xs ys (omega only same) in
+    (ap suc one, ap suc two, at rest)
+  where
+    at : ((i : ℕ) (a b c : Float) → get_elem? xs i ≡ some a → get_elem? ys i ≡ some b
+          → get_elem? (each f xs ys) i ≡ some c → P a b c)
+        → (i : ℕ) (a b c : Float) → get_elem? (x ∷ xs) i ≡ some a → get_elem? (y ∷ ys) i ≡ some b
+        → get_elem? (f x y ∷ each f xs ys) i ≡ some c → P a b c
+    at _ zero a b c at_a at_b at_c =
+        let same_a : x ≡ a = grind_qf only at_a in
+        let same_b : y ≡ b = grind_qf only at_b in
+        let same_c : f x y ≡ c = grind_qf only at_c in
+        subst (λ (it : Float × Float × Float). P it.0 it.1 it.2) (λ i. (same_a i, same_b i, same_c i)) (holds x y)
+    at rest (suc i) a b c at_a at_b at_c = rest i a b c at_a at_b at_c
+
+one_nan : (r : Float) → Canonical r → canonicalize r ≡ r
+one_nan (nan _ _ _) is = sym (is tt)
+one_nan (inf _) _ = refl
+one_nan (fin _ _ _) _ = refl
+
+is_sum : (x y : Float) → IsSum x y (add binary32 x y)
+is_sum x y = one_nan _ (add_canonical binary32 x y)
+
+is_product : (x y : Float) → IsProduct x y (mul binary32 x y)
+is_product x y = one_nan _ (mul_canonical binary32 x y)
+
+abbrev pub AllOfSum : (x y z : Float) → Type 0
+AllOfSum x y z = IsSum x y z × SumRounds x y z × SumSign x y z × SumSpecial x y z
+
+abbrev pub AllOfProduct : (x y z : Float) → Type 0
+AllOfProduct x y z = IsProduct x y z × ProductRounds x y z × ProductSign x y z × ProductSpecial x y z
+
+all_of_sum : (x y z : Float) → IsSum x y z → AllOfSum x y z
+all_of_sum x y z is = (is, sum_rounds x y z is, sum_sign x y z is, sum_special x y z is)
+
+all_of_product : (x y z : Float) → IsProduct x y z → AllOfProduct x y z
+all_of_product x y z is = (is, product_rounds x y z is, product_sign x y z is, product_special x y z is)
+
+-- `requires` asks only for equal lengths, so any two inputs of one length meet it with any output of that length.
+pub requires_can_be_met : (xs ys : List Float) → length xs ≡ length ys
+    → (old : List Float) × (length xs ≡ length old) × (length ys ≡ length old)
+requires_can_be_met xs ys same = (xs, refl, sym same)
+
+-- Any length, and any floats, NaN and infinities included.
+pub add_can_be_met : (xs ys : List Float) → length xs ≡ length ys
+    → Zipped AllOfSum xs ys (each (add binary32) xs ys)
+add_can_be_met = each_meets _ _ λ x y. all_of_sum x y _ (is_sum x y)
+
+pub mul_can_be_met : (xs ys : List Float) → length xs ≡ length ys
+    → Zipped AllOfProduct xs ys (each (mul binary32) xs ys)
+mul_can_be_met = each_meets _ _ λ x y. all_of_product x y _ (is_product x y)
+
+abbrev pub scaled : Float → List Float → List Float
+scaled _ [] = []
+scaled v (x ∷ xs) = mul binary32 x v ∷ scaled v xs
+
+pub scale_can_be_met : (v : Float) (xs : List Float) → Mapped (ScaledBy v AllOfProduct) xs (scaled v xs)
+scale_can_be_met _ [] = (refl, λ _ _ _ never _. absurd (grind_qf only never))
+scale_can_be_met v (x ∷ xs) =
+    let (same, rest) = scale_can_be_met v xs in (ap suc same, at rest)
+  where
+    at : ((i : ℕ) (a c : Float) → get_elem? xs i ≡ some a → get_elem? (scaled v xs) i ≡ some c → AllOfProduct a v c)
+        → (i : ℕ) (a c : Float) → get_elem? (x ∷ xs) i ≡ some a
+        → get_elem? (mul binary32 x v ∷ scaled v xs) i ≡ some c → AllOfProduct a v c
+    at _ zero a c at_a at_c =
+        let same_a : x ≡ a = grind_qf only at_a in
+        let same_c : mul binary32 x v ≡ c = grind_qf only at_c in
+        subst (λ (it : Float × Float). AllOfProduct it.0 v it.1) (λ i. (same_a i, same_c i))
+          (all_of_product x v _ (is_product x v))
+    at rest (suc i) a c at_a at_c = rest i a c at_a at_c
+
+-- ---- It is strong enough: at most one output meets it, but for which NaN stands at an index.
+
+abbrev pub forget_nans : List Float → List Float
+forget_nans [] = []
+forget_nans (z ∷ zs) = canonicalize z ∷ forget_nans zs
+
+pub each_decides : (f : Float → Float → Float) (xs ys zs : List Float)
+    → Zipped (λ x y z. canonicalize z ≡ f x y) xs ys zs → forget_nans zs ≡ each f xs ys
+each_decides _ [] _ [] _ = refl
+each_decides _ [] _ (_ ∷ _) (never, _, _) = absurd (omega only never)
+each_decides _ (_ ∷ _) _ [] (never, _, _) = absurd (omega only never)
+each_decides _ (_ ∷ _) [] (_ ∷ _) (_, never, _) = absurd (omega only never)
+each_decides f (x ∷ xs) (y ∷ ys) (z ∷ zs) (one, two, at) =
+    ap₂ ◌∷◌ (at 0 x y z refl refl refl)
+      (each_decides f xs ys zs (omega only one, omega only two, λ i a b c. at (suc i) a b c))
+
+pub add_decides : (xs ys zs : List Float) → Zipped IsSum xs ys zs → forget_nans zs ≡ each (add binary32) xs ys
+add_decides = each_decides (add binary32)
+
+pub mul_decides : (xs ys zs : List Float) → Zipped IsProduct xs ys zs → forget_nans zs ≡ each (mul binary32) xs ys
+mul_decides = each_decides (mul binary32)
+
+pub scale_decides : (v : Float) (xs zs : List Float) → Mapped (ScaledBy v IsProduct) xs zs → forget_nans zs ≡ scaled v xs
+scale_decides _ [] [] _ = refl
+scale_decides _ [] (_ ∷ _) (never, _) = absurd (omega only never)
+scale_decides _ (_ ∷ _) [] (never, _) = absurd (omega only never)
+scale_decides v (x ∷ xs) (z ∷ zs) (one, at) =
+    ap₂ ◌∷◌ (at 0 x z refl refl) (scale_decides v xs zs (omega only one, λ i a c. at (suc i) a c))
+
+-- ---- What the real clause gives a caller: 2^-24 of the exact value, and 2^-150 near 0.
+
+pub rounds_error : (q : ℚ) (z : Float) → Rounds q z → IsFinite z
+    → (val z - q ≤ unit_error binary32 * abs q + underflow_error binary32)
+      × (q - val z ≤ unit_error binary32 * abs q + underflow_error binary32)
+rounds_error q z rounds finite = elim rounds [
+  | inl (_, _, (_, is)) ↦
+      (lin (is & fl_error binary32 q) (reify atom) unfold follows in tt,
+        lin (is & fl_error binary32 q) (reify atom) unfold follows in tt)
+  | inr over ↦ absurd (elim over [ inl up ↦ infinite z false up.1 finite | inr down ↦ infinite z true down.1 finite ])
+]
+  where
+    infinite : (z : Float) (s : Bool) → z ≡ inf s → IsFinite z → ⊥
+    infinite (fin _ _ _) _ never _ = grind_qf only never
+    infinite (inf _) _ _ never = never
+    infinite (nan _ _ _) _ _ never = never
+
+-- ---- Outputs that it refuses, each at inputs of mixed signs that meet `requires`
+
+abbrev one : Float
+one = fin false 1 (pos 0)
+
+abbrev half : Float
+half = fin false 1 (negsuc 0)
+
+abbrev xs : List Float
+xs = [ one, fin true 1 (pos 1), fin false 3 (pos 0) ]  -- 1, -2, 3
+
+abbrev ys : List Float
+ys = [ half, fin true 1 (pos 0), fin false 1 (pos 1) ]  -- 0.5, -1, 2
+
+abbrev plus_zero : Float
+plus_zero = fin false 0 (pos 0)
+
+abbrev minus_zero : Float
+minus_zero = fin true 0 (pos 0)
+
+-- The sums are 1.5, -3 and 5, and the products 0.5, 2 and 6.
+sums_are : each (add binary32) xs ys ≡ [ fin false 3 (negsuc 0), fin true 3 (pos 0), fin false 5 (pos 0) ]
+sums_are = refl
+
+products_are : each (mul binary32) xs ys ≡ [ half, fin false 1 (pos 1), fin false 3 (pos 1) ]
+products_are = refl
+
+-- Zeros, or only a last element that keeps its old 0, whatever the zeros' signs.
+no_zero_sums : (a b c : Bool) (e : _) → ¬ Zipped IsSum xs ys [ fin a 0 e, fin b 0 e, fin c 0 e ]
+no_zero_sums a b c e meets = grind_qf only (add_decides xs ys [ fin a 0 e, fin b 0 e, fin c 0 e ] meets, sums_are)
+
+no_zero_products : (a b c : Bool) (e : _) → ¬ Zipped IsProduct xs ys [ fin a 0 e, fin b 0 e, fin c 0 e ]
+no_zero_products a b c e meets = grind_qf only (mul_decides xs ys [ fin a 0 e, fin b 0 e, fin c 0 e ] meets, products_are)
+
+no_unwritten_last : (z w : Float) → ¬ Zipped IsSum xs ys [ z, w, plus_zero ]
+no_unwritten_last z w meets = grind_qf only (add_decides xs ys [ z, w, plus_zero ] meets, sums_are)
+
+-- Any output with an element fewer, for any relation and any inputs.
+pub no_shorter : (P : Float → Float → Float → Type 0) (us vs zs : List Float)
+    → length zs < length us → ¬ Zipped P us vs zs
+no_shorter _ _ _ _ shorter meets = omega only (shorter, meets.0)
+
+pub no_shorter_in_place : (P : Float → Float → Type 0) (before after : List Float)
+    → length after < length before → ¬ Mapped P before after
+no_shorter_in_place _ _ _ shorter meets = omega only (shorter, meets.0)
+
+-- A NaN at any index where the sum is a number.
+pub no_nan : (us vs zs : List Float) (i : ℕ) (x y : Float) (s q : Bool) (p : ℕ)
+    → get_elem? us i ≡ some x → get_elem? vs i ≡ some y → get_elem? zs i ≡ some (nan s q p)
+    → is_nan (add binary32 x y) ≡ false
+    → ¬ Zipped IsSum us vs zs
+no_nan _ _ _ i x y s q p at_x at_y at_z number meets =
+    false≢true (sym number ∙ sym (ap is_nan (meets.2 i x y (nan s q p) at_x at_y at_z)))
+
+-- Each sum one place early, and any last element.
+no_off_by_one : (z : Float) → ¬ Zipped IsSum xs ys [ fin true 3 (pos 0), fin false 5 (pos 0), z ]
+no_off_by_one z meets = grind_qf only (add_decides xs ys [ fin true 3 (pos 0), fin false 5 (pos 0), z ] meets, sums_are)
+
+-- The other operations, and one input used twice.
+no_difference : ¬ Zipped IsSum xs ys (each (Arithmetic.sub binary32) xs ys)
+no_difference meets = grind_qf only (add_decides xs ys (each (Arithmetic.sub binary32) xs ys) meets, sums_are)
+
+no_product_for_sum : ¬ Zipped IsSum xs ys (each (mul binary32) xs ys)
+no_product_for_sum meets = grind_qf only (add_decides xs ys (each (mul binary32) xs ys) meets, sums_are)
+
+no_doubled : ¬ Zipped IsSum xs ys (each (add binary32) xs xs)
+no_doubled meets = grind_qf only (add_decides xs ys (each (add binary32) xs xs) meets, sums_are)
+
+no_unscaled : ¬ Mapped (ScaledBy half IsProduct) xs xs
+no_unscaled meets = grind_qf only (scale_decides half xs xs meets)
+
+-- ---- The real clauses refuse them alone, without `ieee`
+
+pub real_refuses_nan : (q : ℚ) (s b : Bool) (p : ℕ) → ¬ Rounds q (nan s b p)
+real_refuses_nan _ _ _ _ rounds = elim rounds [
+  | inl never ↦ never.2.0
+  | inr over ↦ elim over [ inl up ↦ grind_qf only up.1 | inr down ↦ grind_qf only down.1 ]
+]
+
+-- Two finite results for one number have one value.
+pub real_decides : (q : ℚ) (z w : Float) → IsFinite z → IsFinite w → Rounds q z → Rounds q w → val z ≡ val w
+real_decides q z w z_fin w_fin first second = is z z_fin first ∙ sym (is w w_fin second)
+  where
+    is : (z : Float) → IsFinite z → Rounds q z → val z ≡ fl binary32 q
+    is (fin _ _ _) _ rounds = elim rounds [
+      | inl holds ↦ holds.2.1
+      | inr over ↦ absurd (elim over [ inl up ↦ grind_qf only up.1 | inr down ↦ grind_qf only down.1 ])
+    ]
+    is (inf _) never _ = absurd never
+    is (nan _ _ _) never _ = absurd never
+
+real_refuses_zero : (s : Bool) → ¬ SumRounds one half (fin s 0 (pos 0))
+unfolding val
+real_refuses_zero s rounds =
+    let sum : Float = fin false 3 (negsuc 0) in
+    let same : val (fin s 0 (pos 0)) ≡ 3 // 2 =
+      real_decides (val one + val half) (fin s 0 (pos 0)) sum tt tt (rounds tt tt) (sum_rounds one half sum refl tt tt) in
+    lin (//_pos 3 2 omega omega & same & val-zero s (pos 0)) (reify atom) unfold follows in tt
+
+-- -0 + -0 is -0. Only the sign's clause tells it from +0, since both have the value 0.
+sign_refuses_plus_zero : ¬ SumSign minus_zero minus_zero plus_zero
+sign_refuses_plus_zero sign =
+    let zero_sum : val minus_zero + val minus_zero ≡ 𝟘 = lin (val-zero true (pos 0)) (reify atom) unfold follows in tt in
+    false≢true ((sign tt tt).2 zero_sum)
+
+-- The largest finite f32 is no result of doubling it. The infinity is.
+abbrev largest_float : Float
+largest_float = fin false 16777215 (pos 104)
+
+overflow_is_infinite : add binary32 largest_float largest_float ≡ inf false
+overflow_is_infinite = refl
+
+no_saturation : ¬ IsSum largest_float largest_float largest_float
+no_saturation is = grind_qf only is
+
+-- 1 + 2^-24 is a tie, which goes to the even 1 and not up to the next float.
+tie_goes_to_even : add binary32 one (fin false 1 (negsuc 23)) ≡ one
+tie_goes_to_even = refl
+
+no_rounding_up : ¬ IsSum one (fin false 1 (negsuc 23)) (fin false 8388609 (negsuc 22))
+no_rounding_up is = grind_qf only is
+
+-- ---- In place: the same relation, whose first input is the output on entry
+
+-- What a loop leaves that reads the element before, which it has already overwritten, from the second on.
+abbrev running : (Float → Float → Float) → Float → List Float → List Float → List Float
+running f _ [] _ = []
+running f _ (_ ∷ _) [] = []
+running f last (_ ∷ xs) (y ∷ ys) = let now = f last y in now ∷ running f now xs ys
+
+running_sums : running (add binary32) one xs ys ≡ [ fin false 3 (negsuc 0), half, fin false 5 (negsuc 0) ]
+running_sums = refl
+
+no_running_sums : ¬ Zipped IsSum xs ys (running (add binary32) one xs ys)
+no_running_sums meets =
+    grind_qf only (add_decides xs ys (running (add binary32) one xs ys) meets, sums_are)
+
+no_running_products : ¬ Zipped IsProduct xs ys (running (mul binary32) one xs ys)
+no_running_products meets =
+    grind_qf only (mul_decides xs ys (running (mul binary32) one xs ys) meets, products_are)
+
+-- An output left as it was, and the operation done twice.
+no_untouched_sum : ¬ Zipped IsSum xs ys xs
+no_untouched_sum meets = grind_qf only (add_decides xs ys xs meets, sums_are)
+
+no_untouched_product : ¬ Zipped IsProduct xs ys xs
+no_untouched_product meets = grind_qf only (mul_decides xs ys xs meets, products_are)
+
+no_second_sum : ¬ Zipped IsSum xs ys (each (add binary32) (each (add binary32) xs ys) ys)
+no_second_sum meets =
+    grind_qf only (add_decides xs ys (each (add binary32) (each (add binary32) xs ys) ys) meets, sums_are)
+
+-- ---- For z = x + z, where the output is the second input: call the in-place kernel, since the operands commute.
+
+opposite : (a b c : ℕ) → sum binary32 false a true b c ≡ sum binary32 true b false a c
+opposite a b c =
+    let cases : (a < b) ⊎ (b < a) ⊎ (a ≡ b) = grind in
+    elim cases [
+      | inl less ↦
+          let one : ltb a b ≡ true = grind_qf only less in
+          let two : ltb b a ≡ false = grind_qf only less in
+          rw (one, two) refl
+      | inr rest ↦ elim rest [
+          | inl more ↦
+              let one : ltb a b ≡ false = grind_qf only more in
+              let two : ltb b a ≡ true = grind_qf only more in
+              rw (one, two) refl
+          | inr same ↦
+              let one : ltb a b ≡ false = grind_qf only same in
+              let two : ltb b a ≡ false = grind_qf only same in
+              rw (one, two) (ap (λ n. round binary32 false n c) (omega only same))
+        ]
+    ]
+
+sum_commutes : (s : Bool) (a : ℕ) (t : Bool) (b c : ℕ) → sum binary32 s a t b c ≡ sum binary32 t b s a c
+sum_commutes false a false b c = ap (λ n. round binary32 false n c) omega
+sum_commutes true a true b c = ap (λ n. round binary32 true n c) omega
+sum_commutes false a true b c = opposite a b c
+sum_commutes true a false b c = sym (opposite b a c)
+
+add_commutes : (x y : Float) → add binary32 x y ≡ add binary32 y x
+add_commutes (fin s m e) (fin t n d) =
+    let den : down e *ℕ down d ≡ down d *ℕ down e = omega in
+    sum_commutes s (m *ℕ up e *ℕ down d) t (n *ℕ up d *ℕ down e) (down e *ℕ down d)
+    ∙ ap (sum binary32 t (n *ℕ up d *ℕ down e) s (m *ℕ up e *ℕ down d)) den
+add_commutes (inf false) (inf false) = refl
+add_commutes (inf false) (inf true) = refl
+add_commutes (inf true) (inf false) = refl
+add_commutes (inf true) (inf true) = refl
+add_commutes (nan _ _ _) (nan _ _ _) = refl
+add_commutes (nan _ _ _) (inf _) = refl
+add_commutes (nan _ _ _) (fin _ _ _) = refl
+add_commutes (inf _) (nan _ _ _) = refl
+add_commutes (inf _) (fin _ _ _) = refl
+add_commutes (fin _ _ _) (nan _ _ _) = refl
+add_commutes (fin _ _ _) (inf _) = refl
+
+differ_commutes : (s t : Bool) → differ s t ≡ differ t s
+differ_commutes false false = refl
+differ_commutes false true = refl
+differ_commutes true false = refl
+differ_commutes true true = refl
+
+mul_commutes : (x y : Float) → mul binary32 x y ≡ mul binary32 y x
+mul_commutes (fin s m e) (fin t n d) =
+    let num : m *ℕ up e *ℕ (n *ℕ up d) ≡ n *ℕ up d *ℕ (m *ℕ up e) = omega in
+    let den : down e *ℕ down d ≡ down d *ℕ down e = omega in
+    λ i. round binary32 (differ_commutes s t i) (num i) (den i)
+mul_commutes (inf s) (inf t) = ap inf (differ_commutes s t)
+mul_commutes (inf s) (fin t n d) = ap (λ it. cond (eqb n 0) canonical_nan (inf it)) (differ_commutes s t)
+mul_commutes (fin s m e) (inf t) = ap (λ it. cond (eqb m 0) canonical_nan (inf it)) (differ_commutes s t)
+mul_commutes (nan _ _ _) (nan _ _ _) = refl
+mul_commutes (nan _ _ _) (inf _) = refl
+mul_commutes (nan _ _ _) (fin _ _ _) = refl
+mul_commutes (inf _) (nan _ _ _) = refl
+mul_commutes (fin _ _ _) (nan _ _ _) = refl
+
+pub zipped_swap : (P Q : Float → Float → Float → Type 0) {us vs zs : List Float}
+    → ((x y z : Float) → P x y z → Q y x z) → Zipped P us vs zs → Zipped Q vs us zs
+zipped_swap _ _ gives (us_is, vs_is, at) =
+    (vs_is, us_is, λ i y x z at_y at_x at_z. gives x y z (at i x y z at_x at_y at_z))
+
+pub add_operands_swap : {us vs zs : List Float} → Zipped IsSum us vs zs → Zipped AllOfSum vs us zs
+add_operands_swap = zipped_swap _ _ λ x y z is. all_of_sum y x z (is ∙ add_commutes x y)
+
+pub mul_operands_swap : {us vs zs : List Float} → Zipped IsProduct us vs zs → Zipped AllOfProduct vs us zs
+mul_operands_swap = zipped_swap _ _ λ x y z is. all_of_product y x z (is ∙ mul_commutes x y)

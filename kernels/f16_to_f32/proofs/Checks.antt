@@ -1,0 +1,227 @@
+-- Facts about the spec alone: what it means at known halves, that it covers each half, that it leaves
+-- one f32 for each finite half, and what it refuses. The kernel's proof needs none of this.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.f16_to_f32.specs use
+    Decodes, IsInfinity, IsNan, exponent, fraction, magnitude, negative, value
+from RattleFloats.Ieee use
+    Float, Format, binary32, down, fin, fits, inf, is_sign_negative, nan, up, with_sign
+from RattleFloats.Proofs.FloatOps use val-zero
+from RattleFloats.Proofs.Fractions use //_le_iff, //_pos, //_same
+from RattleFloats.Proofs.RoundRat use same_val
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use T, pow_pos
+from RattleFloats.Value use HasVal, signed, val
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleSep.Proofs.Ieee.Class use zero_exp
+from RattleSep.Proofs.Ieee.Fits use down_pos, up_pos, with_sign-fits
+from RattleSep.Proofs.Ieee.Numbers use cond_no, pow_mono
+from native.Bool use eqb, leb
+from native.Nat use eq-or-lt_of_le, mul-le-mul, mul-pos, pow-suc
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, ◌//◌
+from reals.Rational.RatLaws use ℚ_algebra
+from reals.Solver.Linear use ≤_of_≡
+from reals.Solver.Order use neg-neg
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The value of known halves, in lowest terms
+
+one_is : value 15360 ≡ nat 1
+one_is = //_same _ _ _ _ (pow_pos 25) omega omega
+
+minus_two_is : value 49152 ≡ neg (nat 2)
+minus_two_is = ap neg (//_same _ _ _ _ (pow_pos 25) omega omega)
+
+largest_is : value 31743 ≡ nat 65504
+largest_is = //_same _ _ _ _ (pow_pos 25) omega omega
+
+least_normal_is : value 1024 ≡ 1 // (2 ^ 14)
+least_normal_is = //_same _ _ _ _ (pow_pos 25) (pow_pos 14) omega
+
+least_is : value 1 ≡ 1 // (2 ^ 24)
+least_is = //_same _ _ _ _ (pow_pos 25) (pow_pos 24) omega
+
+-- The closest half to a third, 1365 / 4096.
+third_is : value 13653 ≡ 1365 // 4096
+third_is = //_same _ _ _ _ (pow_pos 25) omega omega
+
+-- ---- Each half is under one of the three clauses, and only one
+
+pub covered : (h : ℕ)
+    → h < 65536
+    → (exponent h < 31) ⊎ ((h % 32768 ≡ 31744) ⊎ (31744 < h % 32768))
+covered h within = grind
+
+pub apart : (h : ℕ) → exponent h < 31 → h % 32768 < 31744
+apart h finite = omega only finite
+
+-- ---- One f32 for each finite half
+
+unsigned : (s : Bool) (p q : ℚ) → signed s p ≡ signed s q → p ≡ q
+unsigned false _ _ same = same
+unsigned true p q same = sym (neg-neg ℚ_algebra p) ∙ ap neg same ∙ neg-neg ℚ_algebra q
+
+not_zero : (s : Bool) (m : ℕ) (e : ℤ) → 0 < m → val (fin s m e) ≡ 𝟘 → ⊥
+unfolding val
+not_zero s m e some none =
+    let more : Q.◌<◌ 𝟘 ((m * up e) // down e) = //_pos _ _ (mul-pos some (up_pos e)) (down_pos e) in
+    more (≤_of_≡ ℚ_algebra _ _ (unsigned s _ 𝟘 (none ∙ sym (zeros s))))
+  where
+    zeros : (b : Bool) → signed b 𝟘 ≡ 𝟘
+    zeros false = refl
+    zeros true = lin (≤_of_≡ ℚ_algebra 𝟘 𝟘 refl) (reify atom) unfold follows in tt
+
+-- A value and a sign leave one float of a format.
+pub pinned : (f : Format) (x y : Float) (q : ℚ)
+    → T (fits f x)
+    → T (fits f y)
+    → HasVal x q
+    → HasVal y q
+    → is_sign_negative x ≡ is_sign_negative y
+    → x ≡ y
+unfolding val
+pinned f (fin s zero e) (fin t zero d) _ x_fits y_fits _ _ signs =
+    rw (zero_exp f s e x_fits, zero_exp f t d y_fits, signs) refl
+pinned _ (fin s zero e) (fin t (suc n) d) _ _ _ (_, x_is) (_, y_is) _ =
+    absurd (not_zero t (suc n) d omega (y_is ∙ sym x_is ∙ val-zero s e))
+pinned _ (fin s (suc m) e) (fin t zero d) _ _ _ (_, x_is) (_, y_is) _ =
+    absurd (not_zero s (suc m) e omega (x_is ∙ sym y_is ∙ val-zero t d))
+pinned f (fin s (suc m) e) (fin t (suc n) d) _ x_fits y_fits (_, x_is) (_, y_is) signs =
+    let sizes : (suc m * up e) // down e ≡ (suc n * up d) // down d =
+      unsigned s _ _ (x_is ∙ sym y_is ∙ ap (λ b. signed b ((suc n * up d) // down d)) (sym signs)) in
+    let same : fin false (suc m) e ≡ fin false (suc n) d =
+      same_val f _ _ (with_sign-fits f false (fin s (suc m) e) x_fits)
+        (with_sign-fits f false (fin t (suc n) d) y_fits)
+        (//_pos _ _ (mul-pos omega (up_pos e)) (down_pos e)) sizes in
+    ap₂ with_sign signs same
+pinned _ (inf _) _ _ _ _ (never, _) _ _ = absurd never
+pinned _ (nan _ _ _) _ _ _ _ (never, _) _ _ = absurd never
+pinned _ (fin _ _ _) (inf _) _ _ _ _ (never, _) _ = absurd never
+pinned _ (fin _ _ _) (nan _ _ _) _ _ _ _ (never, _) _ = absurd never
+
+pub one_answer : (h : ℕ) (x y : Float)
+    → T (fits binary32 x)
+    → T (fits binary32 y)
+    → Decodes h x
+    → Decodes h y
+    → x ≡ y
+one_answer h x y x_fits y_fits (x_is, x_sign) (y_is, y_sign) =
+    pinned binary32 x y _ x_fits y_fits x_is y_is (x_sign ∙ sym y_sign)
+
+-- ---- What the spec refuses
+
+pub refuses_nan : (h : ℕ) (s q : Bool) (p : ℕ) → Decodes h (nan s q p) → ⊥
+refuses_nan _ _ _ _ ((never, _), _) = never
+
+pub refuses_infinity : (h : ℕ) (s : Bool) → Decodes h (inf s) → ⊥
+refuses_infinity _ _ ((never, _), _) = never
+
+-- A returned zero, for each half but the two zeros.
+pub refuses_zero : (h : ℕ) (s : Bool) (e : ℤ) → 0 < magnitude h → Decodes h (fin s 0 e) → ⊥
+refuses_zero h s e some ((_, is), _) =
+    let more : Q.◌<◌ 𝟘 (magnitude h // (2 ^ 25)) = //_pos _ _ some (pow_pos 25) in
+    more (≤_of_≡ ℚ_algebra _ _ (unsigned (negative h) _ 𝟘 (sym is ∙ val-zero s e ∙ sym (zeros (negative h)))))
+  where
+    zeros : (b : Bool) → signed b 𝟘 ≡ 𝟘
+    zeros false = refl
+    zeros true = lin (≤_of_≡ ℚ_algebra 𝟘 𝟘 refl) (reify atom) unfold follows in tt
+
+-- The same at 1.0, and +0 for the half -0.
+pub refuses_zero_at_one : Decodes 15360 (fin false 0 (pos 0)) → ⊥
+refuses_zero_at_one = refuses_zero 15360 false (pos 0) omega
+
+pub refuses_plus_zero : Decodes 32768 (fin false 0 (pos 0)) → ⊥
+refuses_plus_zero (_, sign) = absurd (grind_qf only sign)
+
+pub refuses_other_infinity : IsInfinity 31744 (inf true) → ⊥
+refuses_other_infinity same = absurd (grind_qf only same)
+
+pub refuses_infinity_for_nan : (s : Bool) → IsNan (inf s) → ⊥
+refuses_infinity_for_nan _ same = absurd (grind_qf only same)
+
+pub refuses_number_for_nan : (s : Bool) (m : ℕ) (e : ℤ) → IsNan (fin s m e) → ⊥
+refuses_number_for_nan _ _ _ same = absurd (grind_qf only same)
+
+-- No f32 decodes two halves, so the answer for a neighbour, or for a half with a lost bit, is refused.
+grows_normal : (x t y u : ℕ) → t < 1024 → x < y → (1024 + t) * 2 ^ x < (1024 + u) * 2 ^ y
+grows_normal x t y u short below =
+    let power : 2 ^ suc x ≤ 2 ^ y = pow_mono {i = suc x} {j = y} below in
+    let some : 0 < 2 ^ x = pow_pos x in
+    let left : (1024 + t) * 2 ^ x < 2048 * 2 ^ x = strict (1024 + t) 2048 (2 ^ x) (omega only short) some in
+    let right : 1024 * 2 ^ y ≤ (1024 + u) * 2 ^ y =
+      mul-le-mul {n₁ = 1024} {m₁ = 2 ^ y} {n₂ = 1024 + u} {m₂ = 2 ^ y} omega omega in
+    omega only (left, right, power, pow-suc 2 x)
+  where
+    strict : (a b c : ℕ) → a < b → 0 < c → a * c < b * c
+    strict a b c less some =
+        let step : suc a * c ≤ b * c = mul-le-mul {n₁ = suc a} {m₁ = c} {n₂ = b} {m₂ = c} less omega in
+        omega only (step, some)
+
+fields_differ : (x t y u : ℕ) → t < 1024 → u < 1024 → x * 1024 + t < y * 1024 + u → (x < y) ⊎ ((x ≡ y) × (t < u))
+fields_differ x t y u t_short u_short less = grind
+
+sized : ℕ → ℕ → ℕ
+sized zero t = t * 2
+sized (suc x) t = (1024 + t) * 2 ^ suc x
+
+sized_is : (h : ℕ) → magnitude h ≡ sized (exponent h) (fraction h)
+unfolding sized
+sized_is h = go (exponent h) (fraction h)
+  where
+    go : (x t : ℕ) → std.Bool.cond (eqb x 0) (t * 2) ((1024 + t) * 2 ^ x) ≡ sized x t
+    go zero _ = refl
+    go (suc x) t = cond_no (eqb (suc x) 0) (t * 2) ((1024 + t) * 2 ^ suc x) grind_qf
+
+sized_grows : (x t y u : ℕ) → t < 1024 → (x < y) ⊎ ((x ≡ y) × (t < u)) → sized x t < sized y u
+unfolding sized
+sized_grows zero t zero u _ (inl less) = absurd (omega only less)
+sized_grows zero t zero u _ (inr (_, less)) = omega only less
+sized_grows zero t (suc y) u short _ =
+    let power : 2 ^ 1 ≤ 2 ^ suc y = pow_mono {i = 1} {j = suc y} omega in
+    let right : 1024 * 2 ^ suc y ≤ (1024 + u) * 2 ^ suc y =
+      mul-le-mul {n₁ = 1024} {m₁ = 2 ^ suc y} {n₂ = 1024 + u} {m₂ = 2 ^ suc y} omega omega in
+    omega only (short, power, right)
+sized_grows (suc x) t zero u _ (inl less) = absurd (omega only less)
+sized_grows (suc x) t zero u _ (inr (same, _)) = absurd (omega only same)
+sized_grows (suc x) t (suc y) u short (inl less) = grows_normal (suc x) t (suc y) u short less
+sized_grows (suc x) t (suc y) u _ (inr (same, less)) =
+    rw same
+      (let some : 0 < 2 ^ suc y = pow_pos (suc y) in
+        let step : suc (1024 + t) * 2 ^ suc y ≤ (1024 + u) * 2 ^ suc y =
+          mul-le-mul {n₁ = suc (1024 + t)} {m₁ = 2 ^ suc y} {n₂ = 1024 + u} {m₂ = 2 ^ suc y}
+            (omega only less) omega in
+        omega only (step, some))
+
+magnitude_grows : (h k : ℕ) → h % 32768 < k % 32768 → magnitude h < magnitude k
+magnitude_grows h k less =
+    rw (sized_is h, sized_is k)
+      (sized_grows (exponent h) (fraction h) (exponent k) (fraction k) (omega only)
+        (fields_differ _ _ _ _ (omega only) (omega only) (omega only less)))
+
+same_magnitude : (h k : ℕ) → magnitude h ≡ magnitude k → h % 32768 ≡ k % 32768
+same_magnitude h k same =
+    let up_to : h % 32768 ≤ k % 32768 = at_most k h (λ less. omega only (magnitude_grows k h less, same)) in
+    let down_to : k % 32768 ≤ h % 32768 = at_most h k (λ less. omega only (magnitude_grows h k less, same)) in
+    omega only (up_to, down_to)
+  where
+    at_most : (a b : ℕ) → (a % 32768 < b % 32768 → ⊥) → b % 32768 ≤ a % 32768
+    at_most a b never = grind_qf only never
+
+pub one_half : (h k : ℕ) (r : Float) → h < 65536 → k < 65536 → Decodes h r → Decodes k r → h ≡ k
+one_half h k r h_within k_within ((_, h_is), h_sign) ((_, k_is), k_sign) =
+    let signs : negative h ≡ negative k = sym h_sign ∙ k_sign in
+    let values : magnitude h // (2 ^ 25) ≡ magnitude k // (2 ^ 25) =
+      unsigned (negative h) _ _
+        (sym h_is ∙ k_is ∙ ap (λ b. signed b (magnitude k // (2 ^ 25))) (sym signs)) in
+    let order : (a b : ℕ) → a // (2 ^ 25) ≡ b // (2 ^ 25) → a ≤ b =
+      λ a b same. omega only
+        ((//_le_iff a _ b _ (pow_pos 25) (pow_pos 25)).0 (≤_of_≡ ℚ_algebra _ _ same)) in
+    let sizes : magnitude h ≡ magnitude k =
+      native.Nat.le_antisymm (order _ _ values) (order _ _ (sym values)) in
+    grind_qf only (same_magnitude h k sizes, signs, h_within, k_within)
+
+pub refuses_neighbour : (h : ℕ) (r : Float) → suc h < 65536 → Decodes (suc h) r → Decodes h r → ⊥
+refuses_neighbour h r within next here =
+    omega only (one_half (suc h) h r within (omega only within) next here)

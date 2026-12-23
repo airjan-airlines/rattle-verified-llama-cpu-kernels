@@ -1,0 +1,85 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.rms_norm.crate.given use
+    inverse_rms-given, inverse_rms_f32-given, rms_norm-given, rms_norm_f32-given, rms_norm_in_place_f32-given,
+    rms_norm_mul_f32-given
+from Rattle.rms_norm.crate.proofs.Filling use Filled, Untouched
+from Rattle.rms_norm.crate.proofs.Start use IsSoFar
+from Rattle.rms_norm.crate.proofs.InverseF32 use IsSoFarF32
+from Rattle.rms_norm.specs use
+    Near, absolute, absolute_f32, absolute_mul, normal, relative, relative_f32, relative_mul
+from RattleFloats.Rounds use real
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use ◌*◌
+from RattleIeee.Float use Float
+from native.List use get_elem?, length
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub inverse_rms {𝓁} : inverse_rms-given {𝓁, _}
+inverse_rms = record {
+  loop-i = λ now. (now.i ≤ length now.x.now) × IsSoFar now.x.now now.i now.sum;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub rms_norm {𝓁} : rms_norm-given {𝓁, _}
+rms_norm = record {
+  loop-i = λ now.
+      (now.i ≤ length now.x.now)
+      × (length now.y.old ≡ length now.x.now)
+      × Filled
+          (λ j y. (x : Float)
+            → get_elem? now.x.now j ≡ some x
+            → Near (relative (length now.x.now)) absolute (normal now.x.now now.eps x) y)
+          now.i now.y.old;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub inverse_rms_f32 {𝓁} : inverse_rms_f32-given {𝓁, _}
+inverse_rms_f32 = record {
+  loop-i = λ now. (now.i ≤ length now.x.now) × IsSoFarF32 now.x.now now.i now.sum;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub rms_norm_f32 {𝓁} : rms_norm_f32-given {𝓁, _}
+rms_norm_f32 = record {
+  loop-i = λ now.
+      (now.i ≤ length now.x.now)
+      × (length now.y.old ≡ length now.x.now)
+      × Filled
+          (λ j y. (x : Float)
+            → get_elem? now.x.now j ≡ some x
+            → Near (relative_f32 (length now.x.now)) absolute_f32 (normal now.x.now now.eps x) y)
+          now.i now.y.old;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub rms_norm_in_place_f32 {𝓁} : rms_norm_in_place_f32-given {𝓁, _}
+rms_norm_in_place_f32 = record {
+  loop-i = λ now.
+      (now.i ≤ length now.args.y.old)
+      × (length now.y.old ≡ length now.args.y.old)
+      × Filled
+          (λ j y. (x : Float)
+            → get_elem? now.args.y.old j ≡ some x
+            → Near (relative_f32 (length now.args.y.old)) absolute_f32 (normal now.args.y.old now.eps x) y)
+          now.i now.y.old
+      × Untouched now.i now.args.y.old now.y.old;
+  loop-i-measure = λ now. length now.y - now.i;
+}
+
+abbrev pub rms_norm_mul_f32 {𝓁} : rms_norm_mul_f32-given {𝓁, _}
+rms_norm_mul_f32 = record {
+  loop-i = λ now.
+      (now.i ≤ length now.x.now)
+      × (length now.y.old ≡ length now.x.now)
+      × Filled
+          (λ j y. (x w : Float)
+            → get_elem? now.x.now j ≡ some x
+            → get_elem? now.w.now j ≡ some w
+            → Near (relative_mul (length now.x.now)) (absolute_mul w) (normal now.x.now now.eps x * real w) y)
+          now.i now.y.old;
+  loop-i-measure = λ now. length now.x - now.i;
+}

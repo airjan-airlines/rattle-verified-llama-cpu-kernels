@@ -1,0 +1,54 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Rattle.rope.crate.given use fill_table-given, rotate-given, rotate_in_place-given
+from Rattle.rope.crate.proofs.Pairs use Filled, Untouched
+from Rattle.rope.specs use Rotated, TablePair
+from RattleIeee.Float use Float
+from RattleIntegers.Integer use ℤ
+from native.List use get_elem?, length
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub InTable : ℤ → List Float → ℕ → Float → Float → Type 0
+InTable p fs k c s = (f : Float) → get_elem? fs k ≡ some f → TablePair p f c s
+
+-- The outputs of pair k, for the row and the table as they were given
+abbrev pub Turned : (xs table : List Float) → ℕ → Float → Float → Type 0
+Turned xs table k y0 y1 =
+    (x0 x1 c s : Float)
+    → get_elem? xs (2 * k) ≡ some x0
+    → get_elem? xs (2 * k + 1) ≡ some x1
+    → get_elem? table (2 * k) ≡ some c
+    → get_elem? table (2 * k + 1) ≡ some s
+    → Rotated x0 x1 c s y0 y1
+
+abbrev pub fill_table {𝓁} : fill_table-given {𝓁, _}
+fill_table = record {
+  loop-k = λ now.
+      (now.k ≤ length now.frequencies.now)
+      × (length now.table.old ≡ 2 * length now.frequencies.now)
+      × Filled (InTable now.position now.frequencies.now) now.k now.table.old;
+  loop-k-measure = λ now. length now.frequencies - now.k;
+}
+
+abbrev pub rotate {𝓁} : rotate-given {𝓁, _}
+rotate = record {
+  loop-k = λ now.
+      (2 * now.k ≤ length now.x.now)
+      × (length now.y.old ≡ length now.x.now)
+      × Filled (Turned now.x.now now.table.now) now.k now.y.old;
+  loop-k-measure = λ now. length now.x - now.k;
+}
+
+abbrev pub rotate_in_place {𝓁} : rotate_in_place-given {𝓁, _}
+rotate_in_place = record {
+  loop-k = λ now.
+      (2 * now.k ≤ length now.args.x.old)
+      × (length now.x.old ≡ length now.args.x.old)
+      × Filled (Turned now.args.x.old now.table.now) now.k now.x.old
+      × Untouched now.k now.args.x.old now.x.old;
+  loop-k-measure = λ now. length now.x - now.k;
+}

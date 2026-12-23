@@ -1,0 +1,277 @@
+-- The bound of `gated`: an approximate factor times an exact one, rounded once.
+from Prim.Native.Nat use ℕ, ◌-◌ as ◌-ℕ◌, ◌^◌
+from Rattle.silu.crate.proofs.Errors use Off, Off-abs, fl_off, mul_size, mul_size_neg
+from Rattle.silu.crate.proofs.Bound use same_finite, same_infinite, still_nan
+from Rattle.silu.crate.proofs.Overflow use mul_rounds
+from Rattle.silu.crate.proofs.Steps use val_small
+from Rattle.silu.specs use
+    GatedGivesNan, GivesNan, IsGated, IsSilu, Near, absolute, gated_absolute, gated_relative, huge,
+    relative, silu
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, canonicalize, fin, fits, inf, nan
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite
+from RattleFloats.Proofs.Real use of_abs_le, rat-add, rat-mul, rat_mono, stable, total, ℝ_algebra
+from RattleFloats.Proofs.Sizes use rat-abs
+from RattleFloats.Rounds use real
+from RattleFloats.Solve.Real use atom, follows, lin, of_≡, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite, fl, val
+from RattleSep.Proofs.Ieee.Nan use finite_mul_finite
+from RattleSep.Proofs.Ieee.Class use is_finite
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+use reals.Solver.Order as Ord
+use reals.Solver.Ring as Ring
+from std.Bool use Bool, false, false≢true, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- s is y to within e, so s g is y g to within e |g|.
+pub product_off : (y s g e b : ℝ) → Off e s y → g ≤ b → neg g ≤ b → Off (e * b) (s * g) (y * g)
+product_off y s g e b h k l =
+    let v = gap s y e h in
+    (go y s g _ (mul_size (s - y) g e b v.0 v.1 k l),
+      back y s g _ (mul_size_neg (s - y) g e b v.0 v.1 k l))
+  where
+    gap : (s y e : ℝ) → Off e s y → (s - y ≤ e) × (neg (s - y) ≤ e)
+    gap s y e h =
+        (lin (h.0) (reify atom) unfold follows in tt, lin (h.1) (reify atom) unfold follows in tt)
+
+    go : (y s g w : ℝ) → (s - y) * g ≤ w → s * g ≤ y * g + w
+    go y s g w h = lin h (reify atom) unfold follows in tt
+
+    back : (y s g w : ℝ) → neg ((s - y) * g) ≤ w → y * g ≤ s * g + w
+    back y s g w h = lin h (reify atom) unfold follows in tt
+
+-- m = y g is the true product and p = s g the exact product of what the code has. a, b and c are the sizes of y, g and m.
+over_product : (m p c a b : ℝ)
+    → c ≡ a * b
+    → Off (((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * a + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790)))) * b) p m
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * c + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790))) * b) p m
+over_product m p c a b e k =
+    (lin (of_≡ e & k) (reify atom) unfold follows in tt,
+      lin (of_≡ e & k) (reify atom) unfold follows in tt)
+
+size_of_product : (m p c b : ℝ)
+    → 𝟘 ≤ b
+    → (m ≤ c) × (neg m ≤ c)
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * c + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790))) * b) p m
+    → (p ≤ (𝟙 + rat (1 // (2 ^ 23))) * c + rat (1 // (2 ^ 149)) * b)
+      × (neg p ≤ (𝟙 + rat (1 // (2 ^ 23))) * c + rat (1 // (2 ^ 149)) * b)
+size_of_product m p c b B h k =
+    (lin (B & h & k) (reify atom) unfold follows in tt,
+      lin (B & h & k) (reify atom) unfold follows in tt)
+
+-- S is the size of p, and r is p rounded.
+once_more : (m p r S c b : ℝ)
+    → 𝟘 ≤ b
+    → (m ≤ c) × (neg m ≤ c)
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * c + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790))) * b) p m
+    → Off (rat (1 // (2 ^ 24)) * S + rat (1 // (2 ^ 150))) r p
+    → S ≤ (𝟙 + rat (1 // (2 ^ 23))) * c + rat (1 // (2 ^ 149)) * b
+    → Off
+        ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 46))) * c
+          + ((rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 172))) * b + rat (1 // (2 ^ 150))))
+        r m
+once_more m p r S c b B h k l s =
+    (lin (B & h & k & l & s) (reify atom) unfold follows in tt,
+      lin (B & h & k & l & s) (reify atom) unfold follows in tt)
+
+-- What an infinite result says of m, where r is `fl` of p. c is the size of m and b that of g.
+over : (m r c b : ℝ)
+    → c ≡ abs m
+    → b ≤ rat (nat (2 ^ 128))
+    → Off
+        ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 46))) * c
+          + ((rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 172))) * b + rat (1 // (2 ^ 150))))
+        r m
+    → (rat (nat (2 ^ 128)) ≤ r → rat huge ≤ m) × (r ≤ neg (rat (nat (2 ^ 128))) → m ≤ neg (rat huge))
+over m r c b size wide off =
+    (λ far.
+      let positive : 𝟘 ≤ m = stable _ _ λ no.
+        no (up₁ m r c b wide off far (size ∙ Ord.abs_of_nonpos ℝ_algebra m (total _ _ no))) in
+      up₂ m r c b wide off far (size ∙ Ord.abs_of_nonneg ℝ_algebra m positive),
+      λ far.
+        let negative : m ≤ 𝟘 = stable _ _ λ no.
+          no (down₁ m r c b wide off far (size ∙ Ord.abs_of_nonneg ℝ_algebra m (total _ _ no))) in
+        down₂ m r c b wide off far (size ∙ Ord.abs_of_nonpos ℝ_algebra m negative))
+  where
+    up₁ : (m r c b : ℝ)
+        → b ≤ rat (nat (2 ^ 128))
+        → Off
+          ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 46))) * c
+            + ((rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 172))) * b + rat (1 // (2 ^ 150))))
+          r m
+        → rat (nat (2 ^ 128)) ≤ r
+        → c ≡ neg m
+        → 𝟘 ≤ m
+    up₁ m r c b wide off far is =
+        lin (wide & off & far & of_≡ is) (reify atom) unfold follows in tt
+
+    up₂ : (m r c b : ℝ)
+        → b ≤ rat (nat (2 ^ 128))
+        → Off
+          ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 46))) * c
+            + ((rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 172))) * b + rat (1 // (2 ^ 150))))
+          r m
+        → rat (nat (2 ^ 128)) ≤ r
+        → c ≡ m
+        → rat huge ≤ m
+    up₂ m r c b wide off far is =
+        lin (wide & off & far & of_≡ is) (reify atom) unfold follows in tt
+
+    down₁ : (m r c b : ℝ)
+        → b ≤ rat (nat (2 ^ 128))
+        → Off
+          ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 46))) * c
+            + ((rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 172))) * b + rat (1 // (2 ^ 150))))
+          r m
+        → r ≤ neg (rat (nat (2 ^ 128)))
+        → c ≡ m
+        → m ≤ 𝟘
+    down₁ m r c b wide off far is =
+        lin (wide & off & far & of_≡ is) (reify atom) unfold follows in tt
+
+    down₂ : (m r c b : ℝ)
+        → b ≤ rat (nat (2 ^ 128))
+        → Off
+          ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 46))) * c
+            + ((rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 172))) * b + rat (1 // (2 ^ 150))))
+          r m
+        → r ≤ neg (rat (nat (2 ^ 128)))
+        → c ≡ neg m
+        → m ≤ neg (rat huge)
+    down₂ m r c b wide off far is =
+        lin (wide & off & far & of_≡ is) (reify atom) unfold follows in tt
+
+denied : (b : Bool) → T (std.Bool.not b) → b ≡ false
+denied false _ = refl
+denied true never = absurd never
+
+no_nan : (s g : Float) → IsFinite s → IsFinite g → F.is_nan (F.mul binary32 s g) ≡ false
+unfolding is_finite
+no_nan (fin s m e) (fin t n d) _ _ =
+    denied _ (finite_mul_finite binary32 (fin s m e) (fin t n d) tt tt)
+no_nan (fin _ _ _) (inf _) _ never = absurd never
+no_nan (fin _ _ _) (nan _ _ _) _ never = absurd never
+no_nan (inf _) _ never _ = absurd never
+no_nan (nan _ _ _) _ never _ = absurd never
+
+number_kept : (r : Float) → F.is_nan (canonicalize r) ≡ false → F.is_nan r ≡ false
+number_kept (fin _ _ _) h = h
+number_kept (inf _) h = h
+number_kept (nan _ _ _) h = h
+
+-- `s` is what `silu` gave for x, and r the code's result.
+pub gated_near : (x g s r : Float)
+    → T (fits binary32 g)
+    → IsSilu x s
+    → canonicalize r ≡ F.mul binary32 (canonicalize s) (canonicalize g)
+    → IsGated x g r
+gated_near x g s r held near is x_fin g_fin =
+    let (s_fin, distance) = near x_fin in
+    let same : canonicalize r ≡ F.mul binary32 s g =
+      is ∙ λ i. F.mul binary32 (canonicalize_finite s s_fin i) (canonicalize_finite g g_fin i) in
+    let y = silu (real x) in
+    let m = y * real g in
+    let c = abs m in
+    let b = abs (real g) in
+    let q = Q.◌*◌ (val s) (val g) in
+    let v : ℝ = rat (fl binary32 q) in
+    let B = Ord.abs_nonneg ℝ_algebra (real g) in
+    let own : (m ≤ c) × (neg m ≤ c) = (Ord.≤-abs ℝ_algebra m, Ord.neg-≤-abs ℝ_algebra m) in
+    let off : Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * c + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790))) * b) (real s * real g) m =
+      over_product _ _ c (abs y) b (Ord.abs-mul ℝ_algebra y (real g))
+        (product_off y (real s) (real g) _ b (off_of y s distance) (Ord.≤-abs ℝ_algebra (real g))
+          (Ord.neg-≤-abs ℝ_algebra (real g))) in
+    let small = size_of_product _ _ c b B own off in
+    let wide : b ≤ rat (nat (2 ^ 128)) =
+      subst (λ z. z ≤ rat (nat (2 ^ 128))) (rat-abs ℝ_algebra (val g))
+        (rat_mono _ _ (val_small g held g_fin)) in
+    let rounding =
+      subst (λ w. Off (rat (1 // (2 ^ 24)) * abs w + rat (1 // (2 ^ 150))) v w)
+        (rat-mul (val s) (val g)) (fl_off binary32 q) in
+    let found =
+      once_more m (real s * real g) v _ c b B own off rounding (Ord.abs-≤ ℝ_algebra _ _ small.0 small.1) in
+    let far = over m v c b refl wide found in
+    let rest :
+        (IsFinite r → Near gated_relative (gated_absolute g) m r)
+        × (r ≡ inf false → rat huge ≤ m)
+        × (r ≡ inf true → m ≤ neg (rat huge)) =
+      elim (mul_rounds s g s_fin g_fin) [
+        | inl (_, _, (fin_is, value)) ↦
+            let is : r ≡ F.mul binary32 s g = same_finite r _ same fin_is in
+            let near_it : Near gated_relative (gated_absolute g) m r =
+              subst (Near gated_relative (gated_absolute g) m) (sym is)
+                (fin_is, subst (λ w. abs (rat w - m) ≤ rat gated_relative * c + rat (gated_absolute g)) (sym value)
+                  (as_written g (Off-abs _ _ _ found))) in
+            (λ _. near_it, λ top. absurd (subst IsFinite top near_it.0), λ bottom. absurd (subst IsFinite bottom near_it.0))
+        | inr (inl (above, is)) ↦
+            let r_is : r ≡ inf false = same_infinite r false (same ∙ is) in
+            (λ finite. absurd (subst IsFinite r_is finite),
+              λ _. far.0 (rat_mono _ _ above),
+              λ bottom. absurd (false≢true (ap F.is_sign_negative (sym r_is ∙ bottom))))
+        | inr (inr (below, is)) ↦
+            let r_is : r ≡ inf true = same_infinite r true (same ∙ is) in
+            (λ finite. absurd (subst IsFinite r_is finite),
+              λ top. absurd (false≢true (ap F.is_sign_negative (sym top ∙ r_is))),
+              λ _. far.1 (subst (λ w. v ≤ w) (Ring.rat-neg ℝ_algebra _) (rat_mono _ _ below)))
+      ] in
+    (number_kept r (ap F.is_nan same ∙ no_nan s g s_fin g_fin), rest.0, rest.1, rest.2)
+  where
+    off_of : (y : ℝ) (s : Float)
+        → abs (real s - y) ≤ rat relative * abs y + rat absolute
+        → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 48))) * abs y + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 790)))) (real s) y
+    off_of y s h =
+        let k =
+          of_abs_le _ _
+            (subst (λ z. abs (real s - y) ≤ z)
+              (λ i. rat-add (1 // (2 ^ 24)) (1 // (2 ^ 48)) i * abs y
+                + rat-add (1 // (2 ^ 150)) (1 // (2 ^ 790)) i)
+              h) in
+        turn (real s) y _ k
+      where
+        turn : (s y e : ℝ) → (neg e ≤ s - y) × (s - y ≤ e) → Off e s y
+        turn s y e k =
+            (lin (k.1) (reify atom) unfold follows in tt, lin (k.0) (reify atom) unfold follows in tt)
+
+    as_written : (g : Float)
+        → {d : ℝ} → {c : ℝ}
+        → d ≤ (rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 46))) * c
+            + ((rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 172))) * abs (real g) + rat (1 // (2 ^ 150)))
+        → d ≤ rat gated_relative * c + rat (gated_absolute g)
+    as_written g {d} {c} h =
+        subst (λ z. d ≤ z)
+          (sym (λ i. rat-add (1 // (2 ^ 23)) (1 // (2 ^ 46)) i * c
+            + (rat-add (Q.◌*◌ (Q.◌+◌ (1 // (2 ^ 150)) (1 // (2 ^ 172))) (Q.abs (val g))) (1 // (2 ^ 150))
+              ∙ ap (λ z. z + rat (1 // (2 ^ 150)))
+                  (rat-mul _ _ ∙ λ j. rat-add (1 // (2 ^ 150)) (1 // (2 ^ 172)) j * rat-abs ℝ_algebra (val g) j)) i))
+          h
+
+mul_nan : (s g : Float) → (F.is_nan s ≡ true) ⊎ (F.is_nan g ≡ true)
+    → F.is_nan (F.mul binary32 (canonicalize s) (canonicalize g)) ≡ true
+mul_nan (nan _ _ _) _ _ = refl
+mul_nan (inf _) (nan _ _ _) _ = refl
+mul_nan (fin _ _ _) (nan _ _ _) _ = refl
+mul_nan (inf _) (inf _) (inl never) = absurd (false≢true never)
+mul_nan (inf _) (inf _) (inr never) = absurd (false≢true never)
+mul_nan (inf _) (fin _ _ _) (inl never) = absurd (false≢true never)
+mul_nan (inf _) (fin _ _ _) (inr never) = absurd (false≢true never)
+mul_nan (fin _ _ _) (inf _) (inl never) = absurd (false≢true never)
+mul_nan (fin _ _ _) (inf _) (inr never) = absurd (false≢true never)
+mul_nan (fin _ _ _) (fin _ _ _) (inl never) = absurd (false≢true never)
+mul_nan (fin _ _ _) (fin _ _ _) (inr never) = absurd (false≢true never)
+
+pub gated_nan : (x g s r : Float)
+    → GivesNan x s
+    → canonicalize r ≡ F.mul binary32 (canonicalize s) (canonicalize g)
+    → GatedGivesNan x g r
+gated_nan x g s r gives is which =
+    still_nan r (ap F.is_nan is ∙ mul_nan s g (elim which [
+      | inl bottom ↦ inl (gives (inl bottom))
+      | inr (inl x_nan) ↦ inl (gives (inr x_nan))
+      | inr (inr g_nan) ↦ inr g_nan
+    ]))

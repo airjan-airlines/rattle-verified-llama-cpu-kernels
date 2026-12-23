@@ -1,0 +1,63 @@
+-- One finite f32 for each value and sign. Copied from kernels/f16_to_f32/proofs/Checks.antt.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌
+from RattleFloats.Ieee use Float, Format, binary32, down, fin, fits, inf, is_sign_negative, nan, up, with_sign
+from RattleFloats.Proofs.FloatOps use val-zero
+from RattleFloats.Proofs.Fractions use //_pos
+from RattleFloats.Proofs.RoundRat use same_val
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use HasVal, signed, val
+from RattleIntegers.Integer use ℤ
+from RattleSep.Proofs.Ieee.Class use zero_exp
+from RattleSep.Proofs.Ieee.Fits use down_pos, up_pos, with_sign-fits
+from native.Nat use mul-pos
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use neg, ℚ, 𝟘, ◌//◌
+from reals.Rational.RatLaws use ℚ_algebra
+from reals.Solver.Linear use ≤_of_≡
+from reals.Solver.Order use neg-neg
+from std.Bool use Bool, false, true
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+unsigned : (s : Bool) (p q : ℚ) → signed s p ≡ signed s q → p ≡ q
+unsigned false _ _ same = same
+unsigned true p q same = sym (neg-neg ℚ_algebra p) ∙ ap neg same ∙ neg-neg ℚ_algebra q
+
+not_zero : (s : Bool) (m : ℕ) (e : ℤ) → 0 < m → val (fin s m e) ≡ 𝟘 → ⊥
+unfolding val
+not_zero s m e some none =
+    let more : Q.◌<◌ 𝟘 ((m * up e) // down e) = //_pos _ _ (mul-pos some (up_pos e)) (down_pos e) in
+    more (≤_of_≡ ℚ_algebra _ _ (unsigned s _ 𝟘 (none ∙ sym (zeros s))))
+  where
+    zeros : (b : Bool) → signed b 𝟘 ≡ 𝟘
+    zeros false = refl
+    zeros true = lin (≤_of_≡ ℚ_algebra 𝟘 𝟘 refl) (reify atom) unfold follows in tt
+
+-- A value and a sign leave one float of a format.
+pub pinned : (f : Format) (x y : Float) (q : ℚ)
+    → T (fits f x)
+    → T (fits f y)
+    → HasVal x q
+    → HasVal y q
+    → is_sign_negative x ≡ is_sign_negative y
+    → x ≡ y
+unfolding val
+pinned f (fin s zero e) (fin t zero d) _ x_fits y_fits _ _ signs =
+    rw (zero_exp f s e x_fits, zero_exp f t d y_fits, signs) refl
+pinned _ (fin s zero e) (fin t (suc n) d) _ _ _ (_, x_is) (_, y_is) _ =
+    absurd (not_zero t (suc n) d omega (y_is ∙ sym x_is ∙ val-zero s e))
+pinned _ (fin s (suc m) e) (fin t zero d) _ _ _ (_, x_is) (_, y_is) _ =
+    absurd (not_zero s (suc m) e omega (x_is ∙ sym y_is ∙ val-zero t d))
+pinned f (fin s (suc m) e) (fin t (suc n) d) _ x_fits y_fits (_, x_is) (_, y_is) signs =
+    let sizes : (suc m * up e) // down e ≡ (suc n * up d) // down d =
+      unsigned s _ _ (x_is ∙ sym y_is ∙ ap (λ b. signed b ((suc n * up d) // down d)) (sym signs)) in
+    let same : fin false (suc m) e ≡ fin false (suc n) d =
+      same_val f _ _ (with_sign-fits f false (fin s (suc m) e) x_fits)
+        (with_sign-fits f false (fin t (suc n) d) y_fits)
+        (//_pos _ _ (mul-pos omega (up_pos e)) (down_pos e)) sizes in
+    ap₂ with_sign signs same
+pinned _ (inf _) _ _ _ _ (never, _) _ _ = absurd never
+pinned _ (nan _ _ _) _ _ _ _ (never, _) _ _ = absurd never
+pinned _ (fin _ _ _) (inf _) _ _ _ _ (never, _) _ = absurd never
+pinned _ (fin _ _ _) (nan _ _ _) _ _ _ _ (never, _) _ = absurd never
+

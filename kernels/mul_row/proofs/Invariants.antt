@@ -1,0 +1,162 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+-- For the copied functions, these are the invariants of their kernels. Those of `load_block` and `load_row` are for the composition.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.mul_row.crate.given use
+    load_block_q4-given, load_block_q6-given, load_row_q4-given, load_row_q6-given, mins_sum_q4-given, peak-given, quantize_all-given,
+    quantize_row-given, quants_sum_q4-given, quants_sum_q6-given, sums-given, unpack_quants-given, vec_dot_q4-given,
+    vec_dot_q6-given
+from Rattle.mul_row.crate.proofs.D4.Dots use mins_part, quants_part
+from Rattle.mul_row.crate.proofs.D4.Real use State
+from Rattle.mul_row.crate.proofs.D6.Rows use Kept
+from Rattle.mul_row.specs use Holds4, Holds6
+use Rattle.mul_row.specs.Dot4 as D4
+use Rattle.mul_row.specs.Dot6 as D6
+use Rattle.mul_row.specs.Format4 as F4
+use Rattle.mul_row.specs.Format6 as F6
+from Rattle.mul_row.specs.Quantize use At, InRange, IsNear, IsQuantized, IsSomeFirst, IsZero, computed_quant, sum
+from Rattle.mul_row.types use BlockQ4K, BlockQ6K, BlockQ8K
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Float use Float
+from RattleIntegers.Integer use difference, magnitude, pos, ℤ, ◌*ℤ◌
+from native.List use drop, get_or, length, take
+use reals.Rational.Rat as Q
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub peak {𝓁} : peak-given {𝓁, _}
+peak = record {
+  loop-i = λ now.
+      now.i ≤ length now.x.now × IsFinite now.max
+      × ((j : ℕ) (v : Float) → j < now.i → At now.x.now j v → Q.◌≤◌ (Q.abs (val v)) (Q.abs (val now.max)))
+      × (IsZero now.max ⊎ IsSomeFirst now.x.now now.max);
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub quantize_all {𝓁} : quantize_all-given {𝓁, _}
+quantize_all = record {
+  loop-i = λ now.
+      now.i ≤ 256
+      × ((j : ℕ) (q : ℤ) → j < now.i → At now.qs j q → InRange q)
+      × ((j : ℕ) (v : Float) (q : ℤ) → j < now.i → At now.x.now j v → At now.qs j q
+        → IsNear now.iscale v q × (q ≡ computed_quant now.iscale v));
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub sums {𝓁} : sums-given {𝓁, _}
+sums = record {
+  loop-j = λ now.
+      now.j ≤ 16 × ((i : ℕ) → i < now.j → At now.bsums i (sum (take 16 (drop (16 * i) now.qs.now))));
+  loop-j-measure = λ now. 16 - now.j;
+  loop-k = λ now.
+      now.k ≤ 16 × (now.sum ≡ sum (take now.k (drop (16 * now.j) now.qs.now)))
+      × (magnitude now.sum ≤ 128 * now.k);
+  loop-k-measure = λ now. 16 - now.k;
+}
+
+abbrev pub quantize_row {𝓁} : quantize_row-given {𝓁, _}
+quantize_row = record {
+  loop-i = λ now.
+      now.i ≤ length now.y.old × (length now.y.old ≡ length now.args.y.old)
+      × ((j : ℕ) (b : BlockQ8K) → j < now.i → At now.y.old j b
+        → IsQuantized (take 256 (drop (256 * j) now.x.now)) b.d b.qs b.bsums);
+  loop-i-measure = λ now. length now.y - now.i;
+}
+
+abbrev pub unpack_quants {𝓁} : unpack_quants-given {𝓁, _}
+unpack_quants = record {
+  loop-i = λ now.
+      now.i ≤ 128 × (length now.a ≡ 256)
+      × ((k : ℕ) → k < 256 → k / 64 * 32 + k % 32 < now.i → get_or now.a k 0 ≡ D4.quant now.q4.now k);
+  loop-i-measure = λ now. 128 - now.i;
+}
+
+abbrev pub mins_sum_q4 {𝓁} : mins_sum_q4-given {𝓁, _}
+mins_sum_q4 = record {
+  loop-j = λ now.
+      now.j ≤ 16
+      × (now.sum ≡ D4.sum (λ j. pos (D4.min_of now.packed.now (j / 2)) *ℤ get_or now.bsums.now j (pos 0)) now.j)
+      × (magnitude now.sum ≤ now.j * 2064384);
+  loop-j-measure = λ now. 16 - now.j;
+}
+
+abbrev pub quants_sum_q4 {𝓁} : quants_sum_q4-given {𝓁, _}
+quants_sum_q4 = record {
+  loop-i = λ now.
+      now.i ≤ 256
+      × (now.sum
+        ≡ D4.sum (λ i. pos (D4.scale now.packed.now (i / 32)) *ℤ (pos (D4.quant now.q4.now i) *ℤ get_or now.q8.now i (pos 0)))
+          now.i)
+      × (magnitude now.sum ≤ now.i * 120960);
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub vec_dot_q4 {𝓁} : vec_dot_q4-given {𝓁, _}
+vec_dot_q4 = record {
+  loop-i = λ now.
+      let xs = take now.i now.x.now in
+      let ys = take now.i now.y.now in
+      now.i ≤ length now.x.now
+      × State (length now.x.now) now.i (D4.row quants_part xs ys) (D4.row (λ x y. Q.abs (quants_part x y)) xs ys) now.sums
+      × State (length now.x.now) now.i (Q.neg (D4.row mins_part xs ys)) (D4.row (λ x y. Q.abs (mins_part x y)) xs ys) now.sumf;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub quants_sum_q6 {𝓁} : quants_sum_q6-given {𝓁, _}
+quants_sum_q6 = record {
+  loop-i = λ now.
+      now.i ≤ 256
+      × (now.sum
+        ≡ D6.sum (λ i. D6.scale now.scales.now i
+            *ℤ (difference (D6.quant now.ql.now now.qh.now i) 32 *ℤ get_or now.q8.now i (pos 0))) now.i)
+      × (magnitude now.sum ≤ now.i * 524288);
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub vec_dot_q6 {𝓁} : vec_dot_q6-given {𝓁, _}
+vec_dot_q6 = record {
+  loop-i = λ now. now.i ≤ length now.x.now × Kept now.x.now now.y.now now.i now.sums;
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub load_block_q4 {𝓁} : load_block_q4-given {𝓁, _}
+load_block_q4 = record {
+  loop-i = λ now.
+      now.i ≤ 12 × ((j : ℕ) → j < now.i → get_or now.scales j 0 ≡ F4.byte now.w.now now.at (4 + j));
+  loop-i-measure = λ now. 12 - now.i;
+  loop-k = λ now.
+      now.k ≤ 128 × ((j : ℕ) → j < now.k → get_or now.qs j 0 ≡ F4.byte now.w.now now.at (16 + j));
+  loop-k-measure = λ now. 128 - now.k;
+}
+
+abbrev pub load_row_q4 {𝓁} : load_row_q4-given {𝓁, _}
+load_row_q4 = record {
+  loop-b = λ now.
+      now.b ≤ length now.blocks.old × (length now.blocks.old ≡ length now.args.blocks.old)
+      × ((j : ℕ) (it : BlockQ4K) → j < now.b → At now.blocks.old j it → Holds4 now.w.now (j * 144) it);
+  loop-b-measure = λ now. length now.blocks - now.b;
+}
+
+abbrev pub load_block_q6 {𝓁} : load_block_q6-given {𝓁, _}
+load_block_q6 = record {
+  loop-i = λ now.
+      now.i ≤ 128 × ((n : ℕ) → n < now.i → get_or now.ql n 0 ≡ F6.byte now.w.now now.at n);
+  loop-i-measure = λ now. 128 - now.i;
+  loop-j = λ now.
+      now.j ≤ 64 × ((n : ℕ) → n < now.j → get_or now.qh n 0 ≡ F6.byte now.w.now now.at (128 + n));
+  loop-j-measure = λ now. 64 - now.j;
+  loop-k = λ now.
+      now.k ≤ 16
+      × ((n : ℕ) → n < now.k
+        → D4.rational (get_or now.scales n (pos 0)) ≡ F6.signed_byte (F6.byte now.w.now now.at (192 + n)));
+  loop-k-measure = λ now. 16 - now.k;
+}
+
+abbrev pub load_row_q6 {𝓁} : load_row_q6-given {𝓁, _}
+load_row_q6 = record {
+  loop-b = λ now.
+      now.b ≤ length now.blocks.old × (length now.blocks.old ≡ length now.args.blocks.old)
+      × ((j : ℕ) (it : BlockQ6K) → j < now.b → At now.blocks.old j it → Holds6 now.w.now (j * 210) it);
+  loop-b-measure = λ now. length now.blocks - now.b;
+}

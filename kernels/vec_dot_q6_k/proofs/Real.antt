@@ -1,0 +1,281 @@
+-- Rounding steps as inequalities on rationals.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, add, binary32, mul, of_int
+from Rattle.vec_dot_q6_k.specs use IsAtMost, IsNear, IsProduct, gamma, rational, tiny
+from RattleFloats.Proofs.FloatOps use InRange, add_val, mul_val, round_gives
+from RattleFloats.Proofs.Fractions use //_le_iff, nat-mul-//
+from RattleFloats.Proofs.Rounding use fl-neg, fl_error, fl_error_normal, fl_of_abs
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ring, alike, square, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, fl, largest, least_normal, underflow_error, unit_error, val
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //-mul, //_nonneg, nat-add, nat-mul, nat_mono, ℚ_algebra
+from reals.Solver.Order use abs-add, abs-mul, abs-neg, abs-≤, abs_nonneg, abs_of_nonneg, neg-≤-abs, ≤-abs
+from std.Bool use false, true
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub u : ℚ
+u = unit_error binary32
+
+abbrev pub η : ℚ
+η = underflow_error binary32
+
+abbrev pub Near : (error x y : ℚ) → Type 0
+Near e x y = abs (x - y) ≤ e
+
+near_of : (e x y : ℚ) → x ≤ y + e → y ≤ x + e → Near e x y
+near_of e x y p q = abs-≤ ℚ_algebra (x - y) e (lin (p & p) (reify atom) unfold follows in tt) (lin (q & q) (reify atom) unfold follows in tt)
+
+pub fl_near : (x : ℚ) → Near (u * abs x + η) (fl binary32 x) x
+fl_near x = let (p, q) = fl_error binary32 x in near_of _ _ _ p q
+
+-- x is near e, whose size is at most A. v is a little more than u.
+pub rounded_near : (v κ a T A e x : ℚ)
+    → u * (𝟙 + κ * v) ≤ v → a ≤ κ * v → 𝟘 ≤ A → abs e ≤ A
+    → Near (a * A + T) x e
+    → Near ((a + v) * A + (T + u * T + η)) (fl binary32 x) e
+rounded_near v κ a T A e x room few nonneg size near =
+    let r = fl_near x in
+    let split : fl binary32 x - e ≡ (fl binary32 x - x) + (x - e) = ring (reify atom) unfold alike in tt in
+    let t = abs-add ℚ_algebra (fl binary32 x - x) (x - e) in
+    let xs : x ≡ (x - e) + e = ring (reify atom) unfold alike in tt in
+    let sx : abs x ≤ abs (x - e) + abs e = subst (λ z. abs z ≤ abs (x - e) + abs e) (sym xs) (abs-add ℚ_algebra (x - e) e) in
+    let up : 𝟘 ≤ u = //_nonneg _ _ in
+    subst (λ z. abs z ≤ (a + v) * A + (T + u * T + η)) (sym split)
+      (go (abs (fl binary32 x - x + (x - e))) (abs (fl binary32 x - x)) (abs (x - e)) (abs x) (abs e) u η v κ a T A t r near sx size up nonneg room few)
+  where
+    go : (g f d s z u η v κ a T A : ℚ) → g ≤ f + d → f ≤ u * s + η → d ≤ a * A + T → s ≤ d + z → z ≤ A
+        → 𝟘 ≤ u → 𝟘 ≤ A → u * (𝟙 + κ * v) ≤ v → a ≤ κ * v → g ≤ (a + v) * A + (T + u * T + η)
+    go g f d s z u η v κ a T A h1 h2 h3 h4 h5 up nn room few =
+        lin (h1 & h2 & h3 & up ✕ h3 & up ✕ h4 & up ✕ h5 & up ✕ nn ✕ few & nn ✕ room) (reify atom) unfold follows in tt
+
+pub size_of : (e x a : ℚ) → Near a x e → abs x ≤ a + abs e
+size_of e x a near =
+    let t = abs-add ℚ_algebra (x - e) e in
+    let split : x - e + e ≡ x = ring (reify atom) unfold alike in tt in
+    let t' : abs x ≤ abs (x - e) + abs e = subst (λ z. abs z ≤ abs (x - e) + abs e) split t in
+    lin (near & t') (reify atom) unfold follows in tt
+
+pub in_range : (x : ℚ) → abs x ≤ nat (2 ^ 127) → InRange binary32 x
+in_range x h =
+    let a = ≤-abs ℚ_algebra x in
+    let b = neg-≤-abs ℚ_algebra x in
+    (lin (a & b & h) (reify atom) unfold follows in tt, lin (a & b & h) (reify atom) unfold follows in tt)
+
+-- ---- Whole numbers
+
+abs-rational : (z : ℤ) → abs (rational z) ≡ nat (magnitude z)
+abs-rational (pos n) = abs_of_nonneg ℚ_algebra _ (//_nonneg n 1)
+abs-rational (negsuc n) = abs-neg ℚ_algebra (nat (suc n)) ∙ abs_of_nonneg ℚ_algebra _ (//_nonneg (suc n) 1)
+
+rounded_int : (z : ℤ) → InRange binary32 (rational z) → HasVal (of_int binary32 z) (fl binary32 (rational z))
+rounded_int (pos n) h = round_gives binary32 false n 1 omega (inl h)
+rounded_int (negsuc n) h = round_gives binary32 true (suc n) 1 omega (inl h)
+
+-- A whole number is 0 or in the normal range, so its rounding error is relative.
+normal_int : (z : ℤ) → N.◌≤◌ 1 (magnitude z) → Near (u * abs (rational z)) (fl binary32 (rational z)) (rational z)
+normal_int z h =
+    let one : 𝟙 ≤ abs (rational z) = subst (λ q. 𝟙 ≤ q) (sym (abs-rational z)) (nat_mono 1 _ h) in
+    let (p, q) = fl_error_normal binary32 (rational z) (lin (one & one) (reify atom) unfold follows in tt) in
+    near_of _ _ _ p q
+
+int_near : (z : ℤ) → Near (u * abs (rational z)) (fl binary32 (rational z)) (rational z)
+int_near (pos zero) =
+    rw (fl_of_abs binary32 𝟘 zero_stays) (near_of _ _ _
+      (lin (//_nonneg 0 1 & zero_abs) (reify atom) unfold follows in tt) (lin (//_nonneg 0 1 & zero_abs) (reify atom) unfold follows in tt))
+  where
+    zero_abs : abs (nat 0) ≡ nat 0
+    zero_abs = abs_of_nonneg ℚ_algebra _ (//_nonneg 0 1)
+    zero_stays : fl binary32 (abs 𝟘) ≡ abs 𝟘
+    zero_stays =
+        let same : neg 𝟘 ≡ 𝟘 = ring (reify atom) unfold alike in tt in
+        let odd : fl binary32 𝟘 ≡ neg (fl binary32 𝟘) = ap (fl binary32) (sym same) ∙ fl-neg binary32 𝟘 in
+        let none : fl binary32 𝟘 ≡ 𝟘 = lin (odd & odd) (reify atom) unfold follows in tt in
+        ap (fl binary32) zero_abs ∙ none ∙ sym zero_abs
+int_near (pos (suc n)) = normal_int (pos (suc n)) omega
+int_near (negsuc n) = normal_int (negsuc n) omega
+
+-- ---- One product d * dy * s
+
+product_near : (d dy s : ℚ) (S : ℚ) (dd sf : ℚ)
+    → Near (u * abs (d * dy) + η) dd (d * dy) → Near (u * abs s) sf s → abs s ≤ S
+    → Near ((u + u + u * u) * abs (d * dy * s) + η * S * (𝟙 + u)) (dd * sf) (d * dy * s)
+product_near d dy s S dd sf near near' size =
+    let q = d * dy in
+    let split : (dd - q) * sf + q * (sf - s) ≡ dd * sf - q * s = ring (reify atom) unfold alike in tt in
+    let t = abs-add ℚ_algebra ((dd - q) * sf) (q * (sf - s)) in
+    let big = size_of s sf _ near' in
+    subst (λ z. abs z ≤ (u + u + u * u) * abs (q * s) + η * S * (𝟙 + u)) split
+      (go (abs ((dd - q) * sf + q * (sf - s))) (abs (dd - q)) (abs sf) (abs q) (abs (sf - s)) (abs s) (abs (q * s)) u η S
+        (rw (← abs-mul ℚ_algebra (dd - q) sf, ← abs-mul ℚ_algebra q (sf - s)) t) near near' big size (abs-mul ℚ_algebra q s)
+        (abs_nonneg ℚ_algebra _) (abs_nonneg ℚ_algebra _) (abs_nonneg ℚ_algebra _) (//_nonneg _ _) (//_nonneg _ _))
+  where
+    go : (g e f q h s qs u η S : ℚ) → g ≤ e * f + q * h → e ≤ u * q + η → h ≤ u * s → f ≤ u * s + s → s ≤ S → qs ≡ q * s
+        → 𝟘 ≤ f → 𝟘 ≤ q → 𝟘 ≤ s → 𝟘 ≤ u → 𝟘 ≤ η
+        → g ≤ (u + u + u * u) * qs + η * S * (𝟙 + u)
+    go g e f q h s qs u η S a b c d k m f0 q0 s0 u0 n0 =
+        lin (a & b ✕ f0 & c ✕ q0 & d ✕ q0 ✕ u0 & d ✕ n0 & k ✕ n0 & k ✕ n0 ✕ u0 & multiple u m & multiple (u * u) m & m) (reify atom) unfold follows in tt
+
+abs_le_product : (x y a b : ℚ) → abs x ≤ a → abs y ≤ b → abs (x * y) ≤ a * b
+abs_le_product x y a b p q =
+    rw (abs-mul ℚ_algebra x y)
+      (lin (p ✕ q & p ✕ abs_nonneg ℚ_algebra y & q ✕ abs_nonneg ℚ_algebra x & abs_nonneg ℚ_algebra x ✕ q) (reify atom) unfold follows in tt)
+
+-- `IsSmall`: 256 * 128 * 32 * 128
+abbrev pub most : ℕ
+most = 134217728
+
+pub record Product (d dy : Float) (s : ℤ) : Type 0 where
+  pub first : IsFinite (mul binary32 d dy)
+  pub all : IsProduct d dy s (mul binary32 (mul binary32 d dy) (of_int binary32 s))
+
+pub product_is : (d dy : Float) (s : ℤ) → IsAtMost 16 d → IsAtMost 64 dy → N.◌≤◌ (magnitude s) most → Product d dy s
+product_is d dy s (df, ds) (yf, ys) sm =
+    let exact = val d * val dy in
+    let small : abs exact ≤ nat (2 ^ 16) * nat (2 ^ 64) = abs_le_product _ _ _ _ ds ys in
+    let (one, is_one) = mul_val binary32 d dy df yf (in_range exact (lin (small & small) (reify atom) unfold follows in tt)) in
+    let near_one = subst (λ x. Near (u * abs exact + η) x exact) (sym is_one) (fl_near exact) in
+    let whole : abs (rational s) ≤ nat most = subst (λ x. x ≤ nat most) (sym (abs-rational s)) (nat_mono _ _ sm) in
+    let (two, is_two) = rounded_int s (in_range (rational s) (lin (whole & whole) (reify atom) unfold follows in tt)) in
+    let near_two = subst (λ x. Near (u * abs (rational s)) x (rational s)) (sym is_two) (int_near s) in
+    let near = product_near (val d) (val dy) (rational s) (nat most) _ _ near_one near_two whole in
+    let size : abs (exact * rational s) ≤ nat (2 ^ 16) * nat (2 ^ 64) * nat most = abs_le_product _ _ _ _ small whole in
+    let reach = size_of _ _ _ near in
+    let (three, is_three) = mul_val binary32 (mul binary32 d dy) (of_int binary32 s) one two
+      (in_range _ (lin (reach & size) (reify atom) unfold follows in tt)) in
+    let last = rounded_near (1 // (2 ^ 24 N.- 3)) (nat 3) (u + u + u * u) (η * nat most * (𝟙 + u)) (abs (exact * rational s))
+      (exact * rational s) _ (lin (small & small) (reify atom) unfold follows in tt) (lin (small & small) (reify atom) unfold follows in tt)
+      (abs_nonneg ℚ_algebra _) (lin (size & size) (reify atom) unfold follows in tt) near in
+    let near_three = subst (λ x. Near ((u + u + u * u + 1 // (2 ^ 24 N.- 3)) * abs (exact * rational s) + (η * nat most * (𝟙 + u) + u * (η * nat most * (𝟙 + u)) + η)) x (exact * rational s)) (sym is_three) last in
+    record {
+      first = one;
+      all = (three, lin (near_three & abs_nonneg ℚ_algebra (exact * rational s)) (reify atom) unfold follows in tt);
+    }
+
+-- ---- A sum of n products
+
+-- The share of one rounding in gamma (n + 3)
+abbrev pub share : ℕ → ℚ
+share n = 1 // (2 ^ 24 N.- (n N.+ 3))
+
+abbrev pub limit : ℕ
+limit = 65536
+
+share_room : (n : ℕ) → N.◌≤◌ n limit → u * (𝟙 + nat (n N.+ 3) * share n) ≤ share n
+share_room n h =
+    let D = 2 ^ 24 N.- (n N.+ 3) in
+    let whole : nat D + nat (n N.+ 3) ≡ nat (2 ^ 24) = sym (nat-add D (n N.+ 3)) ∙ ap nat omega in
+    let one : share n * nat D ≡ 𝟙 = //-mul 1 D omega in
+    go (nat D) (nat (n N.+ 3)) (share n) u refl whole one
+  where
+    go : (D κ v w : ℚ) → w ≡ u → D + κ ≡ nat (2 ^ 24) → v * D ≡ 𝟙 → w * (𝟙 + κ * v) ≤ v
+    go D κ v w c a b = lin (multiple (w * v) a & multiple w b & multiple v c & c) (reify atom) unfold follows in tt
+
+share_least : (n : ℕ) → N.◌≤◌ n limit → 1 // (2 ^ 24 N.- 3) ≤ share n
+share_least n h = (//_le_iff 1 (2 ^ 24 N.- 3) 1 (2 ^ 24 N.- (n N.+ 3)) omega omega).1 omega
+
+share_most : (n : ℕ) → N.◌≤◌ n limit → share n ≤ 1 // (2 ^ 23)
+share_most n h = (//_le_iff 1 (2 ^ 24 N.- (n N.+ 3)) 1 (2 ^ 23) omega omega).1 omega
+
+abbrev pub cap : ℚ
+cap = nat (2 ^ 107)
+
+-- After i of n products: s is near e, the exact sum, and A is the sum of the products' sizes.
+pub record State (n i : ℕ) (e A : ℚ) (s : Float) : Type 0 where
+  pub finite : IsFinite s
+  pub near : abs (val s - e) ≤ (nat i + nat 3) * share n * A + nat i * 1 // (2 ^ 121)
+  pub size : abs e ≤ A
+  pub most_size : A ≤ nat i * cap
+
+record Step (n i : ℕ) (e A : ℚ) (s : Float) (q p : ℚ) : Type 0 where
+  small : abs (val s + p) ≤ nat (2 ^ 127)
+  near : Near ((nat i + nat 1 + nat 3) * share n * (A + abs q) + (nat i + nat 1) * 1 // (2 ^ 121)) (fl binary32 (val s + p)) (e + q)
+  size : abs (e + q) ≤ A + abs q
+  most_size : A + abs q ≤ (nat i + nat 1) * cap
+
+step : (n i : ℕ) (e A : ℚ) (s : Float) (q p : ℚ)
+    → N.◌≤◌ n limit → N.◌<◌ i n → State n i e A s
+    → Near (3 // (2 ^ 24 N.- 3) * abs q + 1 // (2 ^ 122)) p q → abs q ≤ cap
+    → Step n i e A s q p
+step n i e A s q p few inside st near small =
+    let v = share n in
+    let v0 : 𝟘 ≤ v = //_nonneg _ _ in
+    let i0 : 𝟘 ≤ nat i = //_nonneg _ _ in
+    let q0 = abs_nonneg ℚ_algebra q in
+    let e0 = abs_nonneg ℚ_algebra e in
+    let below : nat i + nat 1 ≤ nat n = subst (λ x. x ≤ nat n) (nat-add i 1) (nat_mono (i N.+ 1) n omega) in
+    let most_n : nat n ≤ nat limit = nat_mono _ _ few in
+    let a_small : (nat i + nat 3) * v ≤ 𝟙 =
+      lin (i0 ✕ v0 & share_most n few & v0 & (share_most n few) ✕ i0 & below & most_n) (reify atom) unfold follows in tt in
+    let A0 : 𝟘 ≤ A = lin (e0 & st.size) (reify atom) unfold follows in tt in
+    let split : (val s - e) + (p - q) ≡ (val s + p) - (e + q) = ring (reify atom) unfold alike in tt in
+    let both = subst (λ z. abs z ≤ abs (val s - e) + abs (p - q)) split (abs-add ℚ_algebra (val s - e) (p - q)) in
+    let least = share_least n few in
+    let sum_near : Near ((nat i + nat 3) * v * (A + abs q) + (nat i * 1 // (2 ^ 121) + 1 // (2 ^ 122))) (val s + p) (e + q) =
+      lin (both & st.near & near & least ✕ q0 & i0 ✕ v0 ✕ q0 & v0 ✕ q0) (reify atom) unfold follows in tt in
+    let size' : abs (e + q) ≤ A + abs q = lin (abs-add ℚ_algebra e q & st.size) (reify atom) unfold follows in tt in
+    let whole = size_of _ _ _ sum_near in
+    let A1 : 𝟘 ≤ A + abs q = lin (A0 & q0) (reify atom) unfold follows in tt in
+    let κ_is : nat (n N.+ 3) ≡ nat n + nat 3 = nat-add n 3 in
+    let last = rounded_near v (nat (n N.+ 3)) ((nat i + nat 3) * v) (nat i * 1 // (2 ^ 121) + 1 // (2 ^ 122)) (A + abs q) (e + q) _
+      (share_room n few) (lin (below ✕ v0 & multiple v κ_is & v0) (reify atom) unfold follows in tt) A1 size' sum_near in
+    record {
+      small = lin (whole & size' & a_small ✕ A1 & st.most_size & small & below & most_n & i0) (reify atom) unfold follows in tt;
+      near = lin (last & below & most_n & i0) (reify atom) unfold follows in tt;
+      size = size';
+      most_size = lin (st.most_size & small) (reify atom) unfold follows in tt;
+    }
+
+nat-next : (i : ℕ) → nat (i N.+ 1) ≡ nat i + nat 1
+nat-next i = nat-add i 1
+
+mod _ (n i : ℕ) (e A : ℚ) (s p : Float) (q : ℚ)
+    (few : N.◌≤◌ n limit) (inside : N.◌<◌ i n) (st : State n i e A s) (fine : IsFinite p) (small : abs q ≤ cap) where
+  -- `s += p`, for a p that is near q
+  pub added : Near (3 // (2 ^ 24 N.- 3) * abs q + 1 // (2 ^ 122)) (val p) q
+      → State n (i N.+ 1) (e + q) (A + abs q) (add binary32 s p)
+  added near =
+      let it = step n i e A s q (val p) few inside st near small in
+      let (finite, is) = add_val binary32 s p st.finite fine (in_range _ it.small) in
+      record {
+        finite = finite;
+        near = subst (λ x. abs (x - (e + q)) ≤ (nat (i N.+ 1) + nat 3) * share n * (A + abs q) + nat (i N.+ 1) * 1 // (2 ^ 121)) (sym is)
+          (subst (λ x. abs (fl binary32 (val s + val p) - (e + q)) ≤ (x + nat 3) * share n * (A + abs q) + x * 1 // (2 ^ 121))
+            (sym (nat-next i)) it.near);
+        size = it.size;
+        most_size = subst (λ x. A + abs q ≤ x * cap) (sym (nat-next i)) it.most_size;
+      }
+
+pub started : (n : ℕ) (s : Float) → IsFinite s → val s ≡ 𝟘 → State n 0 𝟘 𝟘 s
+started n s fine is =
+    let gone : val s - 𝟘 ≡ 𝟘 = lin (is & is) (reify atom) unfold follows in tt in
+    let zero : abs 𝟘 ≡ 𝟘 = abs_of_nonneg ℚ_algebra 𝟘 (//_nonneg 0 1) in
+    let v0 : 𝟘 ≤ share n = //_nonneg _ _ in
+    record {
+      finite = fine;
+      near = subst (λ x. abs x ≤ (nat 0 + nat 3) * share n * 𝟘 + nat 0 * 1 // (2 ^ 121)) (sym gone) (lin (zero & v0) (reify atom) unfold follows in tt);
+      size = lin (zero & v0) (reify atom) unfold follows in tt;
+      most_size = lin (v0 & v0) (reify atom) unfold follows in tt;
+    }
+
+-- The end of the loop
+pub finished : (n : ℕ) (e A : ℚ) (s : Float) → State n n e A s → IsNear (gamma (n N.+ 3) * A + tiny n) e s
+finished n e A s st =
+    let κ_is : nat (n N.+ 3) ≡ nat n + nat 3 = nat-add n 3 in
+    let gamma_is : nat (n N.+ 3) * share n ≡ gamma (n N.+ 3) =
+      nat-mul-// (n N.+ 3) 1 (2 ^ 24 N.- (n N.+ 3)) ∙ ap (λ (k : ℕ). k // (2 ^ 24 N.- (n N.+ 3))) omega in
+    let tiny_is : nat n * 1 // (2 ^ 121) ≡ tiny n =
+      nat-mul-// n 1 (2 ^ 121) ∙ ap (λ (k : ℕ). k // (2 ^ 121)) omega in
+    (st.finite, subst (λ z. abs (val s - e) ≤ z * A + tiny n) (ap (λ x. x * share n) (sym κ_is) ∙ gamma_is)
+      (subst (λ z. abs (val s - e) ≤ (nat n + nat 3) * share n * A + z) tiny_is st.near))
+
+pub part_small : (d dy : Float) (s : ℤ) → IsAtMost 16 d → IsAtMost 64 dy → N.◌≤◌ (magnitude s) most
+    → abs (val d * val dy * rational s) ≤ cap
+part_small d dy s (_, ds) (_, ys) sm =
+    let small : abs (val d * val dy) ≤ nat (2 ^ 16) * nat (2 ^ 64) = abs_le_product _ _ _ _ ds ys in
+    let whole : abs (rational s) ≤ nat most = subst (λ x. x ≤ nat most) (sym (abs-rational s)) (nat_mono _ _ sm) in
+    let it : abs (val d * val dy * rational s) ≤ nat (2 ^ 16) * nat (2 ^ 64) * nat most = abs_le_product _ _ _ _ small whole in
+    lin (it & it) (reify atom) unfold follows in tt

@@ -1,0 +1,86 @@
+// ---- Test harness, below the kernels' own text. It reads cases from a file and writes each output's bits.
+
+use std::fs::File;
+use std::io::{Read, Write};
+
+fn word(bytes: &[u8], at: usize) -> u32 {
+    (bytes[at] as u32) | ((bytes[at + 1] as u32) << 8) | ((bytes[at + 2] as u32) << 16) | ((bytes[at + 3] as u32) << 24)
+}
+
+fn floats(bytes: &[u8], at: usize, count: usize) -> Vec<f32> {
+    let mut all = Vec::new();
+    let mut i = 0;
+    while i < count {
+        all.push(f32::from_bits(word(bytes, at + 4 * i)));
+        i += 1;
+    }
+    all
+}
+
+fn doubles(bytes: &[u8], at: usize, count: usize) -> Vec<f64> {
+    let mut all = Vec::new();
+    let mut i = 0;
+    while i < count {
+        let low = word(bytes, at + 8 * i) as u64;
+        let high = word(bytes, at + 8 * i + 4) as u64;
+        all.push(f64::from_bits(low | (high << 32)));
+        i += 1;
+    }
+    all
+}
+
+// The outputs start as 12345.0, which no case expects.
+fn blank(count: usize) -> Vec<f32> {
+    let mut all: Vec<f32> = Vec::new();
+    let mut i = 0;
+    while i < count {
+        all.push(12345.0);
+        i += 1;
+    }
+    all
+}
+
+fn store(output: &mut Vec<u8>, values: &[f32]) {
+    let mut i = 0;
+    while i < values.len() {
+        let bits = values[i].to_bits();
+        output.push((bits & 255) as u8);
+        output.push(((bits >> 8) & 255) as u8);
+        output.push(((bits >> 16) & 255) as u8);
+        output.push((bits >> 24) as u8);
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut input = Vec::new();
+    if File::open("/out/in.bin").unwrap().read_to_end(&mut input).is_err() {
+        println!("no input");
+    }
+    let mut output: Vec<u8> = Vec::new();
+    let mut at = 0;
+    // A case: the length n, the position, n / 2 frequencies, n inputs, and n values of any other table.
+    while at < input.len() {
+        let n = word(&input, at) as usize;
+        let position = word(&input, at + 4) as i32;
+        let frequencies = doubles(&input, at + 8, n / 2);
+        let mut x = floats(&input, at + 8 + 4 * n, n);
+        let any = floats(&input, at + 8 + 8 * n, n);
+        let mut table = blank(n);
+        let mut y = blank(n);
+        rope(&mut y, &x, &mut table, position, &frequencies);
+        store(&mut output, &table);
+        store(&mut output, &y);
+        rotate(&mut y, &x, &any);
+        store(&mut output, &y);
+        let mut copy = floats(&input, at + 8 + 4 * n, n);
+        rotate_in_place(&mut copy, &any);
+        store(&mut output, &copy);
+        table = blank(n);
+        rope_in_place(&mut x, &mut table, position, &frequencies);
+        store(&mut output, &x);
+        at += 8 + 12 * n;
+    }
+    File::create("/out/out.bin").unwrap().write_all(&output).unwrap();
+}

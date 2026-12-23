@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use ThisTarget
+mod D4 ⦃this_target : ThisTarget⦄ where
+pub mod Ints
+pub mod Real
+pub mod Dots
+pub mod Rows
+pub mod Goals

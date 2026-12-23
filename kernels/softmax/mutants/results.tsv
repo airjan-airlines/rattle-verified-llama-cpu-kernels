@@ -1,0 +1,31 @@
+control	PROVED	holds		
+max_not_subtracted	refused	BROKEN	error: `power` has goals that its tactic doesn't prove	FAIL finite: 10142, first softmax, n = 2, entry 0: nan
+wrong_sign	refused	BROKEN	error: `power` has goals that its tactic doesn't prove	FAIL bound: 63188, first softmax, n = 2, entry 0: x = -2.6717755794525146, y = 0.7871386408805847, exact 0.212861379251
+no_division	refused	BROKEN	error: record `Rattle.softmax.crate.needs.part-known-0` has no field `from_bits` — the fields that can be named here are `this-cal	FAIL bound: 62920, first softmax, n = 2, entry 0: x = -2.6717755794525146, y = 0.2704242467880249, exact 0.212861379251
+sum_without_last	refused	BROKEN	error: record `Rattle.softmax.crate.needs.powers-known-10` has no field `sum`	FAIL finite: 10842, first softmax, n = 1, entry 0: inf
+sum_from_1	refused	BROKEN	error: `powers` has goals that its tactic doesn't prove	FAIL bound: 79449, first softmax, n = 1, entry 0: x = 0.0036904599983245134, y = 0.5, exact 1.0
+last_not_written	refused	BROKEN	error: computed as far as they go, the two types differ only where one has `known.if-i-len.y` (expected) and the other has `set kn	FAIL range: 224, first softmax, n = 1, entry 0: 12345.0
+last_not_scaled	refused	BROKEN	error: record `Rattle.softmax.crate.needs.scale-known-9` has no field `mul-y`	FAIL bound: 167, first softmax, n = 2, entry 1: x = -1.364012360572815, y = 1.0, exact 0.787138620749
+masked_gets_weight	refused	BROKEN	error: `power` has goals that its tactic doesn't prove	FAIL bound: 2661, first softmax_masked, n = 3, entry 0: x = -0.23267808556556702, y = 0.39738571643829346, exact 0.397385976424
+masked_gets_least_float	refused	BROKEN	error: `power` has goals that its tactic doesn't prove	FAIL masked: 12640, first softmax_masked, n = 3, entry 2: 1.401298464324817e-45
+power_index_even	refused	BROKEN	error: expected type `get_elem? known.args.x.now known.loop-i.i ≡ some (?3 this_target known x at)`, but this has type `IsItem {𝓁}	FAIL bound: 71289, first softmax, n = 2, entry 0: x = -2.6717755794525146, y = 0.4999999701976776, exact 0.212861379251
+power_index_0	refused	BROKEN	error: expected type `get_elem? known.args.x.now known.loop-i.i ≡ some (?3 this_target known x at)`, but this has type `IsItem {𝓁}	FAIL bound: 80394, first softmax, n = 2, entry 0: x = -2.6717755794525146, y = 0.4999999701976776, exact 0.212861379251
+smallest	refused	BROKEN	error: expected type `lt known.element-x.value known.loop-i.max ≡ false`, but this has type `Equal {𝓁} Bool (lt known.loop-i.max k	FAIL finite: 149830, first softmax, n = 1, entry 0: nan
+max_skips_first	refused	BROKEN	error: `largest` has goals that its tactic doesn't prove	FAIL finite: 18, first softmax, n = 1, entry 0: nan
+max_skips_last	refused	BROKEN	error: list a lemma about the terms that it did not look into; list the hypothesis that the call needs, or take `only` out — under	FAIL finite: 17, first softmax, n = 1, entry 0: nan
+all_zeros	refused	BROKEN	error: record `Rattle.softmax.crate.needs.scale-known-5` has no field `mul-y`	FAIL bound: 80049, first softmax, n = 1, entry 0: x = 0.0036904599983245134, y = 0.0, exact 1.0
+all_ones	refused	BROKEN	error: record `Rattle.softmax.crate.needs.scale-known-5` has no field `mul-y`	FAIL bound: 131079, first softmax, n = 2, entry 0: x = -2.6717755794525146, y = 1.0, exact 0.212861379251
+sum_for_part	refused	BROKEN	error: as printed, the two types first differ where one has `(forget_nan_bits known.args.sum)` (expected), right after `F.div bina	FAIL bound: 63091, first softmax, n = 2, entry 0: x = -2.6717755794525146, y = 0.3435535132884979, exact 0.212861379251
+nan_to_zero	refused	BROKEN	error: record `Rattle.softmax.crate.needs.part-known-3` has no field `from_bits` (did you mean `from_bits-r`?)	FAIL GivesNans: 31, first softmax_masked, n = 64: [0. 0. 0.]
+small_flushed	refused	BROKEN	error: `power` has goals that its tactic doesn't prove	FAIL bound: 26310, first softmax, n = 64, entry 0: x = 337.1009826660156, y = 0.0, exact 2.89880401471e-27
+scale_dropped	refused	BROKEN	error: record `Rattle.softmax.crate.needs.scores-known-7` has no field `mul`	FAIL AreScores: 112, first n = 1, entry 0: 0.0036904599983245134 for 0.0004613074997905642
+mask_dropped	refused	BROKEN	error: record `Rattle.softmax.crate.needs.scores-known-6` has no field `add-w`	FAIL AreScores: 122, first n = 1, entry 0: -0.6273655891418457 for -1.4497791528701782
+mask_index_0	refused	BROKEN	error: expected type `get_elem? known.args.mask.now known.loop-i.i ≡ some (?3 this_target known x m at hidden)`, but this has type	FAIL AreScores: 117, first n = 2, entry 1: 3.8943440914154053 for -1.6029211282730103
+scale_after_mask	refused	BROKEN	error: record `Rattle.softmax.crate.needs.scores-known-7` has no field `add-w` (did you mean `add`?) (an operator that touches a l	FAIL AreScores: 52, first n = 1, entry 0: -0.05167612433433533 for -1.4497791528701782
+scores_last_dropped	refused	BROKEN	error: list a lemma about the terms that it did not look into; list the hypothesis that the call needs, or take `only` out — under	FAIL AreScores: 171, first n = 1, entry 0: 12345.0 for 0.0004613074997905642
+mask_ignored	refused	BROKEN	error: `softmax_masked` has goals that its tactic doesn't prove	FAIL bound: 28944, first softmax_masked, n = 2, entry 0: x = -0.33397194743156433, y = 0.21286137402057648, exact 0.459223164156
+f32_subtraction	refused	BROKEN	error: `power` has goals that its tactic doesn't prove	FAIL bound: 18168, first softmax, n = 4, entry 0: x = -5.703668117523193, y = 0.006384228356182575, exact 0.00638422989907
+sum_order	refused	holds	error: as printed, the two types first differ where one has `known.new.result` (expected), right after `F.add binary64`, and the o	
+product_order	refused	holds	error: as printed, the two types first differ where one has `known.args.v` (expected), right after `F.mul binary32 (F.rounded bina	
+max_strict	refused	holds	error: record `Rattle.softmax.crate.needs.largest-known-7` has no field `if-not-max-v`	
+masked_short_cut	refused	holds	error: `power` has goals that its tactic doesn't prove	

@@ -1,0 +1,130 @@
+-- Copied by copy-parts.sh from kernels/quantize_q8_k/proofs/Whole.antt. Don't edit it here.
+-- The three functions' contracts, from the values that their operations give.
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.mul_row.crate.proofs.Q8.Block use all_small, is_scaled
+from Rattle.mul_row.crate.proofs.Q8.Floats use IsReciprocal, IsScale, nearest_int, product, reciprocal, scale
+from Rattle.mul_row.crate.proofs.Q8.Loops use some_inj
+from Rattle.mul_row.crate.proofs.Q8.Math use nonneg, of_eq
+from Rattle.mul_row.crate.proofs.Q8.Peak use at_most, is_above
+from Rattle.mul_row.specs.Quantize use
+    AllComputed, AllFinite, AllInRange, AllNear, AllSmall, AllWithin, AreSums, At, InRange, IsNear, IsQuantized,
+    IsSmall, IsSomeFirst, IsZero, computed_quant, computed_scale, sum, tiny
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use
+    Float, binary32, canonicalize, fits, of_bits, ties_even, to_signed, to_whole, with_sign
+from RattleFloats.Proofs.Fractions use //_same
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use HasVal, IsFinite, val
+from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌
+from native.List use drop, drop-replicate, get_elem?, length, replicate, take, take-replicate, length-replicate
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌<◌ as ◌<ℚ◌, ◌≤◌ as ◌≤ℚ◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra, ≤_trans
+use reals.Solver.Order as Ord
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A float that is another's canonical form, where that isn't a NaN, is that float.
+pub plain : (y z : Float) → canonicalize y ≡ z → IsFinite z → y ≡ z
+plain (F.nan _ _ _) z e f = absurd (subst IsFinite (sym e) f)
+plain (F.inf _) z e _ = e
+plain (F.fin _ _ _) z e _ = e
+
+pub quantized : (s v r : Float) (q : ℤ)
+    → IsFinite s → IsFinite v → IsSmall s v
+    → canonicalize r ≡ to_whole ties_even binary32 (F.mul binary32 s v)
+    → q ≡ to_signed 7 r
+    → InRange q × IsNear s v q × (q ≡ computed_quant s v)
+quantized s v r q S V h is cast =
+    let (fine, near) = product s v S V h in
+    let (whole, range, close) = nearest_int (F.mul binary32 s v) _ fine near h in
+    let e : q ≡ to_signed 7 (to_whole ties_even binary32 (F.mul binary32 s v)) =
+      cast ∙ ap (to_signed 7) (plain r _ is whole) in
+    (subst InRange (sym e) range, subst (IsNear s v) (sym e) close, e)
+
+-- ---- the constants
+
+pub limit : HasVal (of_bits binary32 50200576) tiny
+unfolding val
+limit = (tt, //_same 127 _ 127 _ omega omega refl)
+
+pub minus_127 : HasVal (of_bits binary32 3271426048) (neg (nat 127))
+unfolding val
+minus_127 = (tt, ring (reify atom) unfold alike in tt)
+
+pub one : HasVal (of_bits binary32 1065353216) 𝟙
+unfolding val
+one = (tt, ring (reify atom) unfold alike in tt)
+
+-- ---- a block of zeros
+
+pub at_same : {A : Type 0} (n i : ℕ) (a v : A) → At (replicate n a) i v → v ≡ a
+unfolding replicate
+at_same zero i a v at = absurd (grind_qf only at)
+at_same (suc n) zero a v at = some_inj (sym at)
+at_same (suc n) (suc i) a v at = at_same n i a v at
+
+pub at_replicate : {A : Type 0} (n i : ℕ) (a : A) → i < n → At (replicate n a) i a
+unfolding replicate
+at_replicate zero i a h = absurd omega
+at_replicate (suc n) zero a h = refl
+at_replicate (suc n) (suc i) a h = at_replicate n i a omega
+
+sum-zeros : (n : ℕ) → sum (replicate n (pos 0)) ≡ pos 0
+unfolding replicate
+sum-zeros zero = refl
+sum-zeros (suc n) = ap (λ s. pos 0 +ℤ s) (sum-zeros n)
+
+sums-zeros : AreSums (replicate 256 (pos 0)) (replicate 16 (pos 0))
+sums-zeros j l =
+    let zeros : take 16 (drop (16 * j) (replicate 256 (pos 0))) ≡ replicate (min 16 (256 - 16 * j)) (pos 0) =
+      ap (take 16) (drop-replicate (16 * j) 256 (pos 0)) ∙ take-replicate 16 (256 - 16 * j) (pos 0) in
+    at_replicate 16 j (pos 0) l ∙ ap some (sym (ap sum zeros ∙ sum-zeros _))
+
+pub flushed : (x : List Float) (p : Float)
+    → AllFinite x → AllWithin x p → IsFinite p
+    → F.le (with_sign false p) (of_bits binary32 50200576) ≡ true
+    → IsQuantized x (of_bits binary32 0) (replicate 256 (pos 0)) (replicate 16 (pos 0))
+flushed x p X largest P test =
+    let low : abs (val p) ≤ℚ tiny =
+      ≤_trans _ _ _ (at_most p _ P limit.0 test) (of_eq limit.1) in
+    (tt, length-replicate 256 (pos 0), length-replicate 16 (pos 0),
+      λ i q at. subst InRange (sym (at_same 256 i (pos 0) q at)) omega,
+      sums-zeros,
+      inl (record {
+        all_tiny = λ i v at. ≤_trans _ _ _ (largest i v at) low;
+        no_scale = refl;
+        no_quants = refl;
+      }))
+
+-- ---- the others
+
+pub scale_of : (p s : Float)
+    → T (fits binary32 p) → IsFinite p
+    → F.le (with_sign false p) (of_bits binary32 50200576) ≡ false
+    → s ≡ F.div binary32 (of_bits binary32 3271426048) p
+    → (tiny <ℚ abs (val p)) × IsScale s (val p)
+scale_of p s f P test is =
+    let h : tiny <ℚ abs (val p) = subst (λ z. z <ℚ abs (val p)) limit.1 (is_above p _ P limit.0 test) in
+    (h, subst (λ z. IsScale z (val p)) (sym is) (scale _ p minus_127 f P h))
+
+pub filled : (x : List Float) (p s : Float) (qs bsums : List ℤ)
+    → length x ≡ 256 → length qs ≡ 256 → length bsums ≡ 16
+    → AllWithin x p → IsZero p ⊎ IsSomeFirst x p
+    → (tiny <ℚ abs (val p)) × IsScale s (val p)
+    → T (fits binary32 s)
+    → AllInRange qs → AllNear s x qs → AreSums qs bsums
+    → s ≡ computed_scale p → AllComputed s x qs
+    → IsQuantized x (F.div binary32 (of_bits binary32 1065353216) s) qs bsums
+filled x p s qs bsums lx lq lb largest found (h, it) f range near sums s_is exact =
+    let back = reciprocal _ s one f it.finite it.low in
+    (back.finite, lq, lb, range, sums, elim found [
+      | inl zero_p ↦ absurd (h (≤_trans _ _ _ (of_eq (ap abs zero_p)) (≤_trans _ _ _ (of_eq (Ord.abs_of_nonneg ℚ_algebra 𝟘 (Ord.≤_refl ℚ_algebra 𝟘))) (//_nonneg 127 _))))
+      | inr (k, first) ↦
+          inr (k, p, is_scaled x _ s p qs k (lx ∙ sym lq) first largest h it back range near s_is
+                  (ap (F.div binary32 (of_bits binary32 1065353216)) s_is) exact)
+    ])

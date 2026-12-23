@@ -1,0 +1,165 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Errors
+pub mod Reals
+pub mod Pair
+pub mod Angle
+pub mod Compose
+pub mod Pairs
+pub mod Rows
+pub mod Evidence
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Elementary use Near64
+use Rattle.core.specs.Numbers.Elementary as elementary
+from Rattle.rope.crate.invariants use InTable, Turned
+from Rattle.rope.crate.needs use
+    fill_table-loop-k-preserved-goal, fill_table-returns-goal, rope-returns-clause-rope-goal,
+    rope_in_place-returns-clause-rope-goal, rotate-loop-k-preserved-goal, rotate-returns-goal,
+    rotate_in_place-loop-k-preserved-goal, rotate_in_place-returns-goal,
+    rotate_pair-returns-clause-computed-goal, rotate_pair-returns-clause-near-goal, table_pair-returns-goal
+from Rattle.rope.crate.proofs.Angle use position_size, table_near
+from Rattle.rope.crate.proofs.Pair use rotates
+from Rattle.rope.crate.proofs.Pairs use
+    Filled, Untouched, all_filled, both, both-length, filled_next, same_element, untouched_next
+from Rattle.rope.crate.proofs.Rows use rows
+from Rattle.rope.specs use IsRope, IsRotated, IsTable, Rotated, TablePair
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, canonicalize
+from RattleIntegers.Integer use magnitude
+from native.List use get_elem?, length
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub rotate_pair-returns-clause-computed {𝓁} : rotate_pair-returns-clause-computed-goal {𝓁}
+rotate_pair-returns-clause-computed known =
+    let a = known.new-a.ensures.value in
+    let b = known.new-b.ensures.value in
+    let c = known.new-cosine.ensures.value in
+    let s = known.new-sine.ensures.value in
+    (ap canonicalize known.from_bits.ensures.value ∙ known.to_bits.ensures.value ∙ known.first.is
+      ∙ λ i. F.sub binary32 (F.mul binary32 (a i) (c i)) (F.mul binary32 (b i) (s i)),
+      ap canonicalize known.from_bits-2.ensures.value ∙ known.to_bits-2.ensures.value ∙ known.second.is
+      ∙ λ i. F.add binary32 (F.mul binary32 (a i) (s i)) (F.mul binary32 (b i) (c i)))
+
+pub rotate_pair-returns-clause-near {𝓁} : rotate_pair-returns-clause-near-goal {𝓁}
+rotate_pair-returns-clause-near known =
+    rotates _ _ _ _ _ _ (rotate_pair-returns-clause-computed known)
+
+pub table_pair-returns {𝓁} : table_pair-returns-goal {𝓁}
+table_pair-returns known =
+    table_near known.args.position known.args.frequency known.from_bits-theta.result known.sin_cos-sine.result.1
+      known.sin_cos-sine.result.0 known.cast-c.result known.cast-s.result (position_size _ known.ranges.position)
+      (ap canonicalize known.from_bits-theta.ensures.value ∙ known.to_bits.ensures.value ∙ known.product.is
+        ∙ λ i. F.mul binary64 (known.cast-whole.ensures.value i) (known.new.ensures.value i))
+      known.sin_cos-sine.ensures.cosine known.sin_cos-sine.ensures.sine known.cast-c.ensures.value
+      known.cast-s.ensures.value
+
+pub fill_table-loop-k-preserved {𝓁} : fill_table-loop-k-preserved-goal {𝓁}
+fill_table-loop-k-preserved known =
+    let before = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let fs = known.args.frequencies.now in
+    let (c, s) = known.table_pair-c.result in
+    let P = InTable known.args.position fs in
+    let more : k + 1 ≤ length fs = grind only (known.loop-k-test.is, known.len.ensures.value) in
+    let this : P k c s = λ f at.
+      subst (λ f. TablePair known.args.position f c s) (same_element fs k _ f known.element-frequencies.is at)
+        known.table_pair-c.ensures.value in
+    subst
+      (λ n. (n ≤ length fs) × (length (both known.loop-k.table k c s) ≡ 2 * length fs)
+        × Filled P n (both known.loop-k.table k c s))
+      (sym known.k.is)
+      (more, both-length known.loop-k.table k c s ∙ before.1, filled_next P known.loop-k.table k c s before.2 this)
+
+pub fill_table-returns {𝓁} : fill_table-returns-goal {𝓁}
+fill_table-returns known =
+    let before = known.loop-k.invariant in
+    let fs = known.args.frequencies.now in
+    let P = InTable known.args.position fs in
+    let done : length known.loop-k.table ≤ 2 * known.loop-k.k =
+      grind only (before.1, known.loop-k-test.is, known.len.ensures.value) in
+    subst (IsTable known.args.position fs) (sym known.end-table)
+      (before.1, λ k f c s at_f at_c at_s. all_filled P known.loop-k.table _ done before.2 k c s at_c at_s f at_f)
+
+-- What holds of the elements that the code read holds of any that stand at those indices.
+turned : (xs table : _) (k : ℕ) (y0 y1 a b g h : Float)
+    → get_elem? xs (2 * k) ≡ some a → get_elem? xs (2 * k + 1) ≡ some b
+    → get_elem? table (2 * k) ≡ some g → get_elem? table (2 * k + 1) ≡ some h
+    → Rotated a b g h y0 y1 → Turned xs table k y0 y1
+turned xs table k y0 y1 a b g h at_a at_b at_g at_h it x0 x1 c s at_x0 at_x1 at_c at_s =
+    subst (λ x0. Rotated x0 x1 c s y0 y1) (same_element xs _ a x0 at_a at_x0)
+      (subst (λ x1. Rotated a x1 c s y0 y1) (same_element xs _ b x1 at_b at_x1)
+        (subst (λ c. Rotated a b c s y0 y1) (same_element table _ g c at_g at_c)
+          (subst (λ s. Rotated a b g s y0 y1) (same_element table _ h s at_h at_s) it)))
+
+pub rotate-loop-k-preserved {𝓁} : rotate-loop-k-preserved-goal {𝓁}
+rotate-loop-k-preserved known =
+    let before = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let xs = known.args.x.now in
+    let table = known.args.table.now in
+    let (y0, y1) = known.rotate_pair-y0.result in
+    let P = Turned xs table in
+    let more : 2 * (k + 1) ≤ length xs = omega only (known.loop-k-test.is, known.len.ensures.value) in
+    let this : P k y0 y1 = turned xs table k y0 y1 _ _ _ _ known.element-x.is known.element-x-2.is known.element-table.is
+      known.element-table-2.is (known.rotate_pair-y0.ensures.computed, known.rotate_pair-y0.ensures.near) in
+    subst
+      (λ n. (2 * n ≤ length xs) × (length (both known.loop-k.y k y0 y1) ≡ length xs)
+        × Filled P n (both known.loop-k.y k y0 y1))
+      (sym known.k.is)
+      (more, both-length known.loop-k.y k y0 y1 ∙ before.1, filled_next P known.loop-k.y k y0 y1 before.2 this)
+
+pub rotate-returns {𝓁} : rotate-returns-goal {𝓁}
+rotate-returns known =
+    let before = known.loop-k.invariant in
+    let xs = known.args.x.now in
+    let table = known.args.table.now in
+    let (m, even) = known.requires.even in
+    let done : length known.loop-k.y ≤ 2 * known.loop-k.k =
+      omega only (before.1, known.loop-k-test.is, known.len.ensures.value, even) in
+    subst (IsRotated xs table) (sym known.end-y)
+      (before.1, λ k x0 x1 c s y0 y1 at_x0 at_x1 at_c at_s at_y0 at_y1.
+        all_filled (Turned xs table) known.loop-k.y _ done before.2 k y0 y1 at_y0 at_y1 x0 x1 c s at_x0 at_x1 at_c at_s)
+
+pub rotate_in_place-loop-k-preserved {𝓁} : rotate_in_place-loop-k-preserved-goal {𝓁}
+rotate_in_place-loop-k-preserved known =
+    let before = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let xs = known.args.x.old in
+    let table = known.args.table.now in
+    let (y0, y1) = known.rotate_pair-y0.result in
+    let P = Turned xs table in
+    let more : 2 * (k + 1) ≤ length xs = omega only (known.loop-k-test.is, known.len.ensures.value, before.1) in
+    let this : P k y0 y1 = turned xs table k y0 y1 _ _ _ _ (sym (before.3 (2 * k) omega) ∙ known.element-x.is)
+      (sym (before.3 (2 * k + 1) omega) ∙ known.element-x-2.is) known.element-table.is
+      known.element-table-2.is (known.rotate_pair-y0.ensures.computed, known.rotate_pair-y0.ensures.near) in
+    subst
+      (λ n. (2 * n ≤ length xs) × (length (both known.loop-k.x k y0 y1) ≡ length xs)
+        × Filled P n (both known.loop-k.x k y0 y1) × Untouched n xs (both known.loop-k.x k y0 y1))
+      (sym known.k.is)
+      (more, both-length known.loop-k.x k y0 y1 ∙ before.1, filled_next P known.loop-k.x k y0 y1 before.2 this,
+        untouched_next xs known.loop-k.x k y0 y1 before.3)
+
+pub rotate_in_place-returns {𝓁} : rotate_in_place-returns-goal {𝓁}
+rotate_in_place-returns known =
+    let before = known.loop-k.invariant in
+    let xs = known.args.x.old in
+    let table = known.args.table.now in
+    let (m, even) = known.requires.even in
+    let done : length known.loop-k.x ≤ 2 * known.loop-k.k =
+      omega only (before.1, known.loop-k-test.is, known.len.ensures.value, even) in
+    subst (IsRotated xs table) (sym known.end-x)
+      (before.1, λ k x0 x1 c s y0 y1 at_x0 at_x1 at_c at_s at_y0 at_y1.
+        all_filled (Turned xs table) known.loop-k.x _ done before.2 k y0 y1 at_y0 at_y1 x0 x1 c s at_x0 at_x1 at_c at_s)
+
+pub rope-returns-clause-rope {𝓁} : rope-returns-clause-rope-goal {𝓁}
+rope-returns-clause-rope known =
+    subst (IsRope known.args.position known.args.frequencies.now known.args.x.now) (sym known.end-y)
+      (rows _ _ _ _ _ known.fill_table.ensures.value known.rotate.ensures.value)
+
+pub rope_in_place-returns-clause-rope {𝓁} : rope_in_place-returns-clause-rope-goal {𝓁}
+rope_in_place-returns-clause-rope known =
+    subst (IsRope known.args.position known.args.frequencies.now known.args.x.old) (sym known.end-x)
+      (rows _ _ _ _ _ known.fill_table.ensures.value known.rotate_in_place.ensures.value)

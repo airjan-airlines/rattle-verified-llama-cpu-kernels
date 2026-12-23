@@ -1,0 +1,104 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Half
+pub mod HalfGoal
+pub mod Q8
+pub mod D4
+pub mod D6
+pub mod Glue
+pub mod Glue4
+pub mod Glue6
+pub mod Inputs
+pub mod Evidence
+pub mod GlueGoals
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+-- The answers to the goals, by exports.py
+pub from Rattle.mul_row.crate.proofs.HalfGoal use
+    f16_to_f32-returns-clause-finite
+pub from Rattle.mul_row.crate.proofs.Q8.Goals use
+    peak-loop-i-init,
+    peak-loop-i-preserved,
+    peak-returns-clause-largest,
+    quantize_all-loop-i-preserved,
+    quantize_all-quantize-qs-requires,
+    quantize_all-returns-clause-range,
+    quantize_all-returns-clause-near,
+    quantize_all-returns-clause-exact,
+    sums-cast-sum,
+    sums-overflow_add-sum,
+    sums-loop-k-preserved,
+    sums-loop-j-preserved,
+    sums-returns,
+    quantize-returns-clause-range,
+    quantize-returns-clause-near,
+    quantize-returns-clause-exact,
+    quantize_block-returns-then-abs-from_bits,
+    quantize_block-quantize_all-qs-requires-clause-finite,
+    quantize_block-quantize_all-qs-requires-clause-small,
+    quantize_block-returns,
+    quantize_row-loop-i-preserved,
+    quantize_row-returns-clause-blocks,
+    quantize_row-quantize_block-y-requires-clause-finite
+pub from Rattle.mul_row.crate.proofs.D4.Goals use
+    unpack_quants-loop-i-preserved,
+    unpack_scales-returns-clause-scales,
+    unpack_scales-returns-clause-mins,
+    mins_sum_q4-loop-j-preserved,
+    quants_sum_q4-loop-i-preserved,
+    product_q4-not_nan_mul-result,
+    product_q4-not_nan_mul-result-2,
+    product_q4-returns,
+    vec_dot_q4-loop-i-init,
+    vec_dot_q4-in_bounds-x,
+    vec_dot_q4-in_bounds-y,
+    vec_dot_q4-product_q4-requires,
+    vec_dot_q4-not_nan_add-sums,
+    vec_dot_q4-product_q4-2-requires,
+    vec_dot_q4-not_nan_sub-sumf,
+    vec_dot_q4-overflow_add-i,
+    vec_dot_q4-loop-i-preserved,
+    vec_dot_q4-loop-i-smaller,
+    vec_dot_q4-not_nan_add-result,
+    vec_dot_q4-returns
+pub from Rattle.mul_row.crate.proofs.D6.Goals use
+    unpack_q6-returns,
+    unpack_q6-returns-clause-small,
+    quants_sum_q6-overflow_add-sum,
+    quants_sum_q6-loop-i-preserved,
+    product_q6-not_nan_mul-result,
+    product_q6-not_nan_mul-result-2,
+    product_q6-returns,
+    vec_dot_q6-loop-i-init,
+    vec_dot_q6-in_bounds-x,
+    vec_dot_q6-in_bounds-y,
+    vec_dot_q6-product_q6-requires,
+    vec_dot_q6-not_nan_add-sums,
+    vec_dot_q6-overflow_add-i,
+    vec_dot_q6-loop-i-preserved,
+    vec_dot_q6-loop-i-smaller,
+    vec_dot_q6-returns
+pub from Rattle.mul_row.crate.proofs.GlueGoals use
+    load_half-returns,
+    load_block_q4-loop-i-preserved,
+    load_block_q4-loop-k-preserved,
+    load_row_q4-loop-b-preserved,
+    load_row_q4-returns-clause-hold,
+    dot_q4_k-vec_dot_q4-requires-clause-weights,
+    dot_q4_k-vec_dot_q4-requires-clause-activations,
+    dot_q4_k-returns-clause-near_quantized,
+    dot_q4_k-returns-clause-near,
+    signed_byte-returns,
+    load_block_q6-loop-i-preserved,
+    load_block_q6-loop-j-preserved,
+    load_block_q6-loop-k-preserved,
+    load_row_q6-loop-b-preserved,
+    load_row_q6-returns-clause-hold,
+    dot_q6_k-vec_dot_q6-requires-clause-weights,
+    dot_q6_k-vec_dot_q6-requires-clause-activations,
+    dot_q6_k-returns-clause-near_quantized,
+    dot_q6_k-returns-clause-near,
+    main-dot_q4_k-_q4-requires-clause-finite,
+    main-dot_q4_k-_q4-requires-clause-sized,
+    main-dot_q6_k-_q6-requires-clause-finite,
+    main-dot_q6_k-_q6-requires-clause-sized

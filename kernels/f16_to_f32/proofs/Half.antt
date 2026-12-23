@@ -1,0 +1,224 @@
+-- What the two arms of `f16_to_f32` for finite halves give, as facts on `Float` that name no code.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.f16_to_f32.specs use Decodes, exponent, fraction, magnitude, negative, value
+from RattleFloats.Ieee use
+    Float, binary32, down, fin, inf, is_sign_negative, mul, nan, odd, of_bits, round, unlike, up
+from RattleFloats.Proofs.FloatOps use HasVal-of_HasValue, InRange, mul_gives, round_gives
+from RattleFloats.Proofs.Fractions use //_le_iff, //_same, nat-mul-//
+from RattleFloats.Proofs.Held use Held, Held-neg, Held-of_Multiple, Multiple-nat, full
+from RattleFloats.Proofs.RoundRat use fl-nat
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
+from RattleFloats.Support.Numbers use pow_pos
+from RattleFloats.Value use HasVal, IsFinite, fl, largest, signed, step, val
+from RattleSep.Proofs.Ieee.Exact use odd_sign
+from RattleIntegers.Integer use negsuc
+from RattleSep.Proofs.Ieee.Class use is_sign_negative-with_sign
+from RattleSep.Proofs.Ieee.Numbers use pow_mono
+from RattleSep.Proofs.Ieee.Signs use with_sign-round
+from native.Bool use eqb, leb
+from native.Nat use mul-le-mul, pow-add
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, ◌//◌
+from reals.Rational.RatLaws use //_nonneg, nat_mono, ℚ_algebra, ≤_trans
+from reals.Solver.Order use abs-neg, abs_of_nonneg
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The sign's bit of an f32.
+abbrev pub sign_bits : Bool → ℕ
+sign_bits s = cond s 2147483648 0
+
+odd-sign : (d : ℕ) (s : Bool) (q k l : ℕ) → is_sign_negative (odd d s q k l) ≡ s
+odd-sign _ _ zero _ _ = refl
+odd-sign _ _ (suc _) _ _ = refl
+
+-- Fields of a normal f32: the exponent's is k + 1, and the digits' is t.
+fields_normal : (s : Bool) (k t : ℕ)
+    → k < 254
+    → t < 8388608
+    → of_bits binary32 (sign_bits s + (suc k * 8388608 + t)) ≡ odd 24 s (8388608 + t) k 149
+fields_normal s k t finite short =
+    let b = sign_bits s + (suc k * 8388608 + t) in
+    let sign : leb 2147483648 b ≡ s = grind_qf in
+    let exponent : b % 2147483648 / 8388608 ≡ suc k = grind_qf in
+    let digits : b % 8388608 ≡ t = grind_qf in
+    let ordinary : eqb (suc k) 255 ≡ false = grind_qf in
+    rw (sign, exponent, digits, ordinary) refl
+
+pub normal_is : (s : Bool) (x t : ℕ)
+    → 0 < x
+    → x < 31
+    → t < 1024
+    → HasVal (of_bits binary32 (sign_bits s + (x + 112) * 8388608 + t * 8192))
+        (signed s (((1024 + t) * 2 ^ x) // (2 ^ 25)))
+      × (is_sign_negative (of_bits binary32 (sign_bits s + (x + 112) * 8388608 + t * 8192)) ≡ s)
+normal_is s x t some finite short =
+    let q = 8388608 + t * 8192 in
+    let k = x + 111 in
+    let bits : sign_bits s + (x + 112) * 8388608 + t * 8192
+        ≡ sign_bits s + (suc k * 8388608 + t * 8192) = omega in
+    let is = ap (of_bits binary32) bits ∙ fields_normal s k (t * 8192) omega omega in
+    let same : (q * 2 ^ k) // (2 ^ 149) ≡ ((1024 + t) * 2 ^ x) // (2 ^ 25) =
+      //_same _ _ _ _ (pow_pos 149) (pow_pos 25)
+        (rw (pow-add 2 x 111) (omega only)) in
+    let (number, is_value) =
+      HasVal-of_HasValue _ s _ _ (pow_pos 149) (odd_sign 24 s q k 149) in
+    rw is ((number, is_value ∙ ap (signed s) same), odd-sign 24 s q k 149)
+
+round-sign : (s : Bool) (a c : ℕ) → is_sign_negative (round binary32 s a c) ≡ s
+round-sign s a c =
+    sym (ap is_sign_negative (with_sign-round s binary32 s a c)) ∙ is_sign_negative-with_sign s _
+
+-- A whole number below 2 ^ 24 is an f32.
+pub cast_is : (t : ℕ)
+    → t < 16777216
+    → HasVal (round binary32 false t 1) (nat t) × (is_sign_negative (round binary32 false t 1) ≡ false)
+cast_is t short =
+    let small : Q.◌≤◌ (nat t) (largest binary32) = nat_mono _ _ (omega only short) in
+    let low : Q.◌≤◌ 𝟘 (nat t) = //_nonneg t 1 in
+    let top : Q.◌≤◌ 𝟘 (largest binary32) = //_nonneg _ 1 in
+    let range : InRange binary32 (nat t) =
+      (lin (low & top) (reify atom) unfold follows in tt, small) in
+    let (number, is) = round_gives binary32 false t 1 omega (inl range) in
+    ((number, is ∙ fl-nat binary32 t (omega only short)), round-sign false t 1)
+
+-- 2 ^ -24, or its negative.
+scale_is : (s : Bool) → of_bits binary32 (sign_bits s + 864026624) ≡ fin s 1 (negsuc 23)
+scale_is false = refl
+scale_is true = refl
+
+small : (t : ℕ) → ℚ
+small t = (t * 2) // (2 ^ 25)
+
+mod _ (t : ℕ) (short : t < 1024) where
+  small_bounds : Q.◌≤◌ 𝟘 (small t) × Q.◌≤◌ (small t) (nat 1)
+  unfolding small
+  small_bounds =
+      (//_nonneg _ _, (//_le_iff (t * 2) (2 ^ 25) 1 1 (pow_pos 25) omega).1 (omega only short))
+
+  small-held : Held binary32 (small t)
+  unfolding small
+  small-held =
+      let is : Q.◌*◌ (nat t) (step binary32 125) ≡ (t * 2) // (2 ^ 25) =
+        nat-mul-// t _ _
+        ∙ //_same _ _ _ _ (pow_pos 149) (pow_pos 25) (omega only) in
+      let reach : Q.◌≤◌ (nat 1) (Q.◌*◌ (full binary32) (step binary32 125)) =
+        subst (Q.◌≤◌ (nat 1)) (sym (nat-mul-// _ _ _))
+          ((//_le_iff 1 1 _ _ omega (pow_pos 149)).1 (omega only)) in
+      Held-of_Multiple binary32 125 _ (subst (λ q. RattleFloats.Proofs.Exact.Multiple binary32 125 q) is (Multiple-nat binary32 125 t))
+        (rw (abs_of_nonneg ℚ_algebra _ small_bounds.0) (≤_trans _ _ _ small_bounds.1 reach))
+
+  signed-held : (s : Bool) → Held binary32 (signed s (small t))
+  signed-held false = small-held
+  signed-held true = Held-neg binary32 _ small-held
+
+  signed-range : (s : Bool) → InRange binary32 (signed s (small t))
+  signed-range s =
+      let top : Q.◌≤◌ (nat 1) (largest binary32) = nat_mono _ _ omega in
+      let (low, high) = small_bounds in
+      elim s as (λ b. InRange binary32 (signed b (small t))) [
+        | false ↦
+            (lin (low & high & top) (reify atom) unfold follows in tt,
+              lin (low & high & top) (reify atom) unfold follows in tt)
+        | true ↦
+            (lin (low & high & top) (reify atom) unfold follows in tt,
+              lin (low & high & top) (reify atom) unfold follows in tt)
+      ]
+
+  scaled : (s : Bool) → Q.◌*◌ (nat t) (signed s (1 // (2 ^ 24))) ≡ signed s (small t)
+  unfolding small
+  scaled s =
+      let is : Q.◌*◌ (nat t) (1 // (2 ^ 24)) ≡ (t * 2) // (2 ^ 25) =
+        nat-mul-// t _ _ ∙ //_same _ _ _ _ (pow_pos 24) (pow_pos 25) (omega only) in
+      elim s as (λ b. Q.◌*◌ (nat t) (signed b (1 // (2 ^ 24))) ≡ signed b ((t * 2) // (2 ^ 25))) [
+        | false ↦ is
+        | true ↦ lin is (reify atom) unfold follows in tt
+      ]
+
+  product_is : (s : Bool) (x : Float)
+      → HasVal x (nat t)
+      → is_sign_negative x ≡ false
+      → HasVal (mul binary32 x (fin s 1 (negsuc 23))) (signed s (small t))
+        × (is_sign_negative (mul binary32 x (fin s 1 (negsuc 23))) ≡ s)
+  product_is s (fin u m e) (finite, is) plus =
+      let y = fin s 1 (negsuc 23) in
+      let (_, factor) : HasVal y (signed s (1 // (2 ^ 24))) =
+        HasVal-of_HasValue y s 1 (2 ^ 24) (pow_pos 24) (refl, refl) in
+      let exact : Q.◌*◌ (val (fin u m e)) (val y) ≡ signed s (small t) =
+        rw (is, factor) (scaled s) in
+      let (number, rounded) =
+        mul_gives binary32 (fin u m e) y tt tt (inl (subst (InRange binary32) (sym exact) (signed-range s))) in
+      ((number, rounded ∙ ap (fl binary32) exact ∙ signed-held s),
+        round-sign (unlike u s) (m * up e * (1 * up (negsuc 23))) (down e * down (negsuc 23)) ∙ rw plus (unlike-false s))
+    where
+      unlike-false : (b : Bool) → unlike false b ≡ b
+      unlike-false false = refl
+      unlike-false true = refl
+  product_is _ (inf _) (never, _) _ = absurd never
+  product_is _ (nan _ _ _) (never, _) _ = absurd never
+
+  pub subnormal_is : (s : Bool)
+      → (r : Float)
+      → r ≡ mul binary32 (round binary32 false t 1) (of_bits binary32 (sign_bits s + 864026624))
+      → HasVal r (signed s ((t * 2) // (2 ^ 25))) × (is_sign_negative r ≡ s)
+  unfolding small
+  subnormal_is s r is =
+      let (value, plus) = cast_is t (omega only short) in
+      rw (is, scale_is s) (product_is s _ value plus)
+
+-- ---- The same facts in the words of the spec
+
+sign_of : (h : ℕ) → h < 65536 → h / 32768 * 2147483648 ≡ sign_bits (negative h)
+sign_of h within = grind_qf
+
+pub decodes_normal : (h : ℕ) (r : Float)
+    → h < 65536
+    → exponent h < 31
+    → ¬ (exponent h ≡ 0)
+    → r ≡ of_bits binary32
+        (h / 32768 * 2147483648 + (exponent h + 112) * 8388608 + fraction h * 8192)
+    → Decodes h r
+decodes_normal h r within finite some is =
+    let ordinary : eqb (exponent h) 0 ≡ false = grind_qf in
+    rw (is, sign_of h within, ordinary)
+      (normal_is (negative h) (exponent h) (fraction h) (omega only some) finite (omega only))
+
+pub decodes_subnormal : (h : ℕ) (r : Float)
+    → h < 65536
+    → exponent h ≡ 0
+    → r ≡ mul binary32 (round binary32 false (fraction h) 1)
+        (of_bits binary32 (h / 32768 * 2147483648 + 864026624))
+    → Decodes h r
+decodes_subnormal h r within none is =
+    let tiny : eqb (exponent h) 0 ≡ true = grind_qf in
+    rw tiny
+      (subnormal_is (fraction h) (omega only) (negative h) r
+        (is ∙ ap (λ (b : ℕ). mul binary32 (round binary32 false (fraction h) 1) (of_bits binary32 (b + 864026624)))
+          (sign_of h within)))
+
+-- ---- For callers: a finite half is at most 65504 in size
+
+magnitude_bound : (h : ℕ) → exponent h < 31 → magnitude h * 1 ≤ 65504 * 2 ^ 25
+magnitude_bound h finite =
+    let digits : fraction h < 1024 = omega only in
+    let power : 2 ^ exponent h ≤ 2 ^ 30 = pow_mono {i = exponent h} {j = 30} (omega only finite) in
+    let product : (1024 + fraction h) * 2 ^ exponent h ≤ 2047 * 2 ^ 30 =
+      mul-le-mul {n₁ = 1024 + fraction h} {n₂ = 2047} (omega only digits) power in
+    grind_qf only (digits, product)
+
+pub value_bound : (h : ℕ) → exponent h < 31 → Q.◌≤◌ (abs (value h)) (nat 65504)
+value_bound h finite =
+    let size : Q.◌≤◌ (magnitude h // (2 ^ 25)) (nat 65504) =
+      (//_le_iff _ _ 65504 1 (pow_pos 25) omega).1 (magnitude_bound h finite) in
+    rw (abs-signed (negative h) (magnitude h) (2 ^ 25)) size
+  where
+    abs-signed : (s : Bool) (a c : ℕ) → abs (signed s (a // c)) ≡ a // c
+    abs-signed false a c = abs_of_nonneg ℚ_algebra _ (//_nonneg a c)
+    abs-signed true a c = abs-neg ℚ_algebra _ ∙ abs_of_nonneg ℚ_algebra _ (//_nonneg a c)
+
+pub decoded_bound : (h : ℕ) (r : Float)
+    → exponent h < 31
+    → Decodes h r
+    → IsFinite r × Q.◌≤◌ (abs (val r)) (nat 65504)
+decoded_bound h r finite ((number, is), _) = (number, rw is (value_bound h finite))

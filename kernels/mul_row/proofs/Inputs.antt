@@ -1,0 +1,60 @@
+-- Inputs that meet the preconditions of `dot_q4_k` and `dot_q6_k`: those of `main`, and whole families.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
+from Rattle.mul_row.crate.proofs.Q8.Whole use at_same
+from Rattle.mul_row.specs use IsSized
+use Rattle.mul_row.specs.Format4 as F4
+use Rattle.mul_row.specs.Format6 as F6
+from Rattle.mul_row.specs.Half use exponent
+from RattleFloats.Solve.Rat use atom, follows, lin
+from RattleFloats.Value use IsFinite, val
+from RattleFloats.Ieee use Float, binary32, of_bits
+from native.List use get_or, get_or-replicate, length-replicate, replicate, set
+from reals.Rational.Rat use abs, nat, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra
+use reals.Solver.Order as Ord
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use subst, sym, ◌≡◌
+
+-- A row of one repeated byte
+pub same_bytes4 : (n a : ℕ) → exponent (a + 256 N.* a) < 31 → F4.AllFinite (replicate n a)
+same_bytes4 n a fine b under =
+    let size = length-replicate n a in
+    let at : (i : ℕ) → i < 144 → a ≡ get_or (replicate n a) (b N.* 144 + i) 0 =
+      λ i few. sym (get_or-replicate a 0 n (omega only (under, size, few))) in
+    (subst (λ m. exponent m < 31) (λ i. at 0 omega i + 256 N.* at 1 omega i) fine,
+      subst (λ m. exponent m < 31) (λ i. at 2 omega i + 256 N.* at 3 omega i) fine)
+
+pub same_bytes6 : (n a : ℕ) → exponent (a + 256 N.* a) < 31 → F6.AllFinite (replicate n a)
+same_bytes6 n a fine b under =
+    let size = length-replicate n a in
+    let at : (i : ℕ) → i < 210 → a ≡ get_or (replicate n a) (b N.* 210 + i) 0 =
+      λ i few. sym (get_or-replicate a 0 n (omega only (under, size, few))) in
+    subst (λ m. exponent m < 31) (λ i. at 208 omega i + 256 N.* at 209 omega i) fine
+
+abbrev pub Fits : Float → Type 0
+Fits v = IsFinite v × abs (val v) ≤ nat (2 ^ 70)
+
+pub sized_replicate : (n : ℕ) (v : Float) → Fits v → IsSized (replicate n v)
+sized_replicate n v h i w at = subst Fits (sym (at_same n i v w at)) h
+
+pub sized_set : (x : List Float) (k : ℕ) (v : Float) → Fits v → IsSized x → IsSized (set x k v)
+sized_set x k v h all i w at = elim (at_set x k i v at) [
+  | inl (_, e) ↦ subst Fits (sym e) h
+  | inr (_, before) ↦ all i w before
+]
+
+-- 1.5, -7.25 and 0
+pub fits_1 : Fits (of_bits binary32 1069547520)
+unfolding val
+fits_1 = (tt, Ord.abs-≤ ℚ_algebra _ _ (lin (//_nonneg 0 1) (reify atom) unfold follows in tt) (lin (//_nonneg 0 1) (reify atom) unfold follows in tt))
+
+pub fits_2 : Fits (of_bits binary32 3236429824)
+unfolding val
+fits_2 = (tt, Ord.abs-≤ ℚ_algebra _ _ (lin (//_nonneg 0 1) (reify atom) unfold follows in tt) (lin (//_nonneg 0 1) (reify atom) unfold follows in tt))
+
+pub fits_3 : Fits (of_bits binary32 0)
+unfolding val
+fits_3 = (tt, Ord.abs-≤ ℚ_algebra _ _ (lin (//_nonneg 0 1) (reify atom) unfold follows in tt) (lin (//_nonneg 0 1) (reify atom) unfold follows in tt))

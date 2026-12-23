@@ -1,0 +1,51 @@
+
+// ---- The harness, which stands where the kernel has `main`. A case is a number of blocks (4 bytes) and the blocks.
+// It writes the bits of each number, as little-endian words.
+
+use std::io;
+
+#[unconfined]
+fn main() {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        match io::read(0, &mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                let mut k = 0usize;
+                while k < n {
+                    bytes.push(buffer[k]);
+                    k += 1;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let nb = u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+        at += 4;
+        let mut x: Vec<u8> = Vec::new();
+        let mut k = 0usize;
+        while k < nb * BLOCK {
+            x.push(bytes[at + k]);
+            k += 1;
+        }
+        at += nb * BLOCK;
+        // Not zeros, so that a number which is never written shows.
+        let mut y: Vec<f32> = Vec::new();
+        k = 0;
+        while k < nb * 256 {
+            y.push(12345.678);
+            k += 1;
+        }
+        KERNEL(&x, &mut y);
+        for &r in &y {
+            for b in r.to_bits().to_le_bytes() {
+                out.push(b);
+            }
+        }
+    }
+    let _ = io::write_all(1, &out);
+}

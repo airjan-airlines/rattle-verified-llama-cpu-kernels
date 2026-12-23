@@ -1,0 +1,45 @@
+
+-- For the mutant e02, to stand at the end of proofs/Real.antt: d * (dy * s) meets the contract of `product` too.
+reorder_near : (d dy s : ℚ) (sf t : ℚ) (dy64 : abs dy ≤ nat (2 ^ 64)) (d16 : abs d ≤ nat (2 ^ 16))
+    → Near (u * abs s) sf s → Near (u * abs (dy * sf) + η) t (dy * sf)
+    → Near ((u + u + u * u) * abs (d * dy * s) + η * nat (2 ^ 16)) (d * t) (d * dy * s)
+reorder_near d dy s sf t dy64 d16 near near' =
+    let split : d * (t - dy * sf) + d * dy * (sf - s) ≡ d * t - d * dy * s = ring (reify atom) unfold alike in tt in
+    let sum = abs-add ℚ_algebra (d * (t - dy * sf)) (d * dy * (sf - s)) in
+    let big = size_of s sf _ near in
+    subst (λ z. abs z ≤ (u + u + u * u) * abs (d * dy * s) + η * nat (2 ^ 16)) split
+      (go (abs (d * (t - dy * sf) + d * dy * (sf - s))) (abs d) (abs dy) (abs (t - dy * sf)) (abs sf) (abs (sf - s)) (abs s) (abs (d * dy * s)) u η
+        (rw (← abs-mul ℚ_algebra d (t - dy * sf), ← abs-mul ℚ_algebra d dy, ← abs-mul ℚ_algebra (d * dy) (sf - s)) sum)
+        (rw (← abs-mul ℚ_algebra dy sf) near') near big
+        (abs-mul ℚ_algebra (d * dy) s ∙ ap (λ z. z * abs s) (abs-mul ℚ_algebra d dy)) d16
+        (abs_nonneg ℚ_algebra _) (abs_nonneg ℚ_algebra _) (//_nonneg _ _) (//_nonneg _ _))
+  where
+    go : (g d y e f h s q u η : ℚ) → g ≤ d * e + d * y * h → e ≤ u * (y * f) + η → h ≤ u * s → f ≤ u * s + s
+        → q ≡ d * y * s → d ≤ nat (2 ^ 16) → 𝟘 ≤ d → 𝟘 ≤ y → 𝟘 ≤ u → 𝟘 ≤ η → g ≤ (u + u + u * u) * q + η * nat (2 ^ 16)
+    go g d y e f h s q u η a b c k m d16 d0 y0 u0 n0 =
+        lin (a & b ✕ d0 & c ✕ d0 ✕ y0 & k ✕ d0 ✕ y0 ✕ u0 & d16 ✕ n0 & multiple u m & multiple (u * u) m) (reify atom) unfold follows in tt
+
+pub record Reordered (d dy : Float) (s : ℤ) : Type 0 where
+  pub first : IsFinite (mul binary32 dy (of_int binary32 s))
+  pub all : IsProduct d dy s (mul binary32 d (mul binary32 dy (of_int binary32 s)))
+
+pub reordered_is : (d dy : Float) (s : ℤ) → IsAtMost 16 d → IsAtMost 64 dy → N.◌≤◌ (magnitude s) most → Reordered d dy s
+reordered_is d dy s (df, ds) (yf, ys) sm =
+    let exact = val d * val dy * rational s in
+    let whole : abs (rational s) ≤ nat most = subst (λ x. x ≤ nat most) (sym (abs-rational s)) (nat_mono _ _ sm) in
+    let (one, is_one) = rounded_int s (in_range (rational s) (lin (whole & whole) (reify atom) unfold follows in tt)) in
+    let near_one = subst (λ x. Near (u * abs (rational s)) x (rational s)) (sym is_one) (int_near s) in
+    let f_small : abs (val (of_int binary32 s)) ≤ nat (2 ^ 28) = lin (size_of _ _ _ near_one & whole) (reify atom) unfold follows in tt in
+    let t_exact = val dy * val (of_int binary32 s) in
+    let t_small : abs t_exact ≤ nat (2 ^ 64) * nat (2 ^ 28) = abs_le_product _ _ _ _ ys f_small in
+    let (two, is_two) = mul_val binary32 dy (of_int binary32 s) yf one (in_range t_exact (lin (t_small & t_small) (reify atom) unfold follows in tt)) in
+    let near_two = subst (λ x. Near (u * abs t_exact + η) x t_exact) (sym is_two) (fl_near t_exact) in
+    let near = reorder_near (val d) (val dy) (rational s) _ _ ys ds near_one near_two in
+    let size : abs exact ≤ nat (2 ^ 16) * nat (2 ^ 64) * nat most = abs_le_product _ _ _ _ (abs_le_product _ _ _ _ ds ys) whole in
+    let (three, is_three) = mul_val binary32 d (mul binary32 dy (of_int binary32 s)) df two
+      (in_range _ (lin (size_of _ _ _ near & size) (reify atom) unfold follows in tt)) in
+    let last = rounded_near (1 // (2 ^ 24 N.- 3)) (nat 3) (u + u + u * u) (η * nat (2 ^ 16)) (abs exact) exact _
+      (lin (size & size) (reify atom) unfold follows in tt) (lin (size & size) (reify atom) unfold follows in tt)
+      (abs_nonneg ℚ_algebra _) (lin (size & size) (reify atom) unfold follows in tt) near in
+    let near_three = subst (λ x. Near ((u + u + u * u + 1 // (2 ^ 24 N.- 3)) * abs exact + (η * nat (2 ^ 16) + u * (η * nat (2 ^ 16)) + η)) x exact) (sym is_three) last in
+    record { first = two; all = (three, lin (near_three & abs_nonneg ℚ_algebra exact) (reify atom) unfold follows in tt); }

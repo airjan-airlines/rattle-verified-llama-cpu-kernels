@@ -1,0 +1,5 @@
+n=7168 scored=400 gap=0 repeat=0
+table                          NLL     mean KL   median KL  rms dlogit  top-1=     sec
+exact f64                  3.80849   0.000e+00   0.000e+00   0.000e+00 400/400    57.2
+llama.cpp                  3.81520   5.474e-03   4.369e-03   1.364e-01 378/400    42.6
+noise, seed 1              3.81832   5.133e-03   4.151e-03   1.294e-01 375/400    42.7

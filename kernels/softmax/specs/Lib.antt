@@ -1,0 +1,163 @@
+-- What softmax is over the reals, how near a row of floats has to be to it, and what happens to a row that has none.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌, ◌≤◌ as ◌≤ℕ◌
+from RattleFloats.Rounds use real
+from RattleFloats.Solve.Real use atom, follows, lin, ◌&◌
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary32, canonicalize, fin, inf, is_nan, nan
+from RattleIntegers.Integer use pos
+use reals.Analysis.Exp as Exp
+from native.List use get_elem?, length
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, inv, rat, 𝟘, 𝟙, ◌#◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Field.FieldLaws use <_of_<_of_≤
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+pub mod Steps
+
+-- ---- Over the reals
+
+-- e^x, and 0 for a masked entry, which holds -∞. No other float occurs in a row that `Row` allows.
+unfoldable pub weight : Float → ℝ
+weight (fin s m e) = Exp.exp (real (fin s m e))
+weight (inf _) = 𝟘
+weight (nan _ _ _) = 𝟘
+
+-- The sum of f over a list
+abbrev pub sum : (Float → ℝ) → List Float → ℝ
+sum f [] = 𝟘
+sum f (x ∷ rest) = f x + sum f rest
+
+abbrev pub total : List Float → ℝ
+total = sum weight
+
+-- ---- Which rows have a softmax
+
+-- The largest length that the bound is proved for: 16,777,216
+abbrev pub longest : ℕ
+longest = 2 ^ 24
+
+-- Each entry is finite or masked, and at least one is finite.
+abbrev pub Row : List Float → Type 0
+Row xs =
+    (length xs ≤ℕ longest)
+    × ((i : ℕ) (x : Float) → get_elem? xs i ≡ some x → IsFinite x ⊎ (x ≡ inf true))
+    × ((i : ℕ) × (x : Float) × (get_elem? xs i ≡ some x) × IsFinite x)
+
+pub weight_nonneg : (x : Float) → 𝟘 ≤ weight x
+unfolding weight
+weight_nonneg (fin s m e) = Exp.exp_nonneg (real (fin s m e))
+weight_nonneg (inf _) = none tt
+  where
+    none : Unit {0} → 𝟘 {R = ℝ} ≤ 𝟘
+    none u = lin u (reify atom) unfold follows in tt
+weight_nonneg (nan _ _ _) = none tt
+  where
+    none : Unit {0} → 𝟘 {R = ℝ} ≤ 𝟘
+    none u = lin u (reify atom) unfold follows in tt
+
+pub weight-pos : (x : Float) → IsFinite x → 𝟘 < weight x
+unfolding weight
+weight-pos (fin s m e) _ = Exp.exp-pos (real (fin s m e))
+weight-pos (inf _) never = absurd never
+weight-pos (nan _ _ _) never = absurd never
+
+pub total_nonneg : (xs : List Float) → 𝟘 ≤ total xs
+total_nonneg [] = none tt
+  where
+    none : Unit {0} → 𝟘 {R = ℝ} ≤ 𝟘
+    none u = lin u (reify atom) unfold follows in tt
+total_nonneg (x ∷ rest) = go _ _ (weight_nonneg x) (total_nonneg rest)
+  where
+    go : (a b : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ a + b
+    go a b h k = lin (h & k) (reify atom) unfold follows in tt
+
+pub member_below_total : (xs : List Float) (i : ℕ) (x : Float) → get_elem? xs i ≡ some x → weight x ≤ total xs
+member_below_total [] _ _ never = absurd (grind only never)
+member_below_total (y ∷ rest) zero x at =
+    let same : y ≡ x = grind only at in
+    subst (λ z. weight z ≤ weight y + total rest) same (go _ _ (total_nonneg rest))
+  where
+    go : (a b : ℝ) → 𝟘 ≤ b → a ≤ a + b
+    go a b h = lin h (reify atom) unfold follows in tt
+member_below_total (y ∷ rest) (suc i) x at = go _ _ _ (weight_nonneg y) (member_below_total rest i x at)
+  where
+    go : (a b w : ℝ) → 𝟘 ≤ a → w ≤ b → w ≤ a + b
+    go a b w h k = lin (h & k) (reify atom) unfold follows in tt
+
+pub total-pos : (xs : List Float) → Row xs → 𝟘 < total xs
+total-pos xs (_, _, (i, x, at, finite)) =
+    <_of_<_of_≤ _ _ _ (weight-pos x finite) (member_below_total xs i x at)
+
+-- e^x over the sum of e^x_j, for an entry x of the row xs
+unfoldable pub softmax : (xs : List Float) → Row xs → Float → ℝ
+softmax xs row x = weight x * inv (total xs) (inr (total-pos xs row))
+
+-- ---- The bound
+
+-- 2^-22 + 2^-34 + n 2^-51. The code rounds four times to f32, by 2^-24 each. The rest is all that f64 adds.
+abbrev pub relative : ℕ → ℚ
+relative n = Q.◌+◌ (Q.◌+◌ (1 // (2 ^ 22)) (1 // (2 ^ 34))) (Q.◌*◌ (nat n) (1 // (2 ^ 51)))
+
+-- Two units of the least subnormal f32
+abbrev pub absolute : ℚ
+absolute = 1 // (2 ^ 148)
+
+-- y is a number from 0 to 1, near the exact softmax of the entry x.
+abbrev pub Entry : (xs : List Float) → Row xs → (x y : Float) → Type 0
+Entry xs row x y =
+    IsFinite y
+    × Q.◌≤◌ Q.𝟘 (val y)
+    × Q.◌≤◌ (val y) Q.𝟙
+    × (abs (real y - softmax xs row x)
+      ≤ rat (relative (length xs)) * softmax xs row x + rat absolute)
+    × (x ≡ inf true → y ≡ fin false 0 (pos 0))
+
+-- As many results as entries, each near the softmax of the entry at its index.
+abbrev pub IsSoftmax : (xs ys : List Float) → Type 0
+IsSoftmax xs ys =
+    (length ys ≡ length xs)
+    × ((row : Row xs) (i : ℕ) (x y : Float)
+      → get_elem? xs i ≡ some x
+      → get_elem? ys i ≡ some y
+      → Entry xs row x y)
+
+-- The results sum to 1, but for this much.
+abbrev pub SumsToOne : (xs ys : List Float) → Type 0
+SumsToOne xs ys =
+    Row xs
+    → abs (sum real ys - 𝟙)
+      ≤ rat (relative (length xs)) + rat (nat (length xs)) * rat absolute
+
+-- ---- Rows that have no softmax
+
+abbrev pub HasNone : List Float → Type 0
+HasNone xs =
+    ((i : ℕ) × (x : Float) × (get_elem? xs i ≡ some x) × ((is_nan x ≡ true) ⊎ (x ≡ inf false)))
+    ⊎ ((i : ℕ) (x : Float) → get_elem? xs i ≡ some x → x ≡ inf true)
+
+-- With a NaN or +∞ in it, or all masked, every result is a NaN.
+abbrev pub GivesNans : (xs ys : List Float) → Type 0
+GivesNans xs ys =
+    HasNone xs → (i : ℕ) (y : Float) → get_elem? ys i ≡ some y → is_nan y ≡ true
+
+-- ---- With a scale and a mask
+
+-- w is x scale + mask, each step rounded to f32, by IEEE 754. If that is a NaN, w is some NaN.
+abbrev pub IsScore : (scale x mask w : Float) → Type 0
+IsScore scale x mask w = canonicalize w ≡ add binary32 (mul binary32 x scale) mask
+
+abbrev pub AreScores : (xs masks : List Float) (scale : Float) (ws : List Float) → Type 0
+AreScores xs masks scale ws =
+    (length ws ≡ length xs)
+    × ((i : ℕ) (x mask w : Float)
+      → get_elem? xs i ≡ some x
+      → get_elem? masks i ≡ some mask
+      → get_elem? ws i ≡ some w
+      → IsScore scale x mask w)

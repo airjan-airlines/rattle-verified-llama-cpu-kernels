@@ -1,0 +1,141 @@
+-- Copied by copy-parts.sh from kernels/quantize_q8_k/specs/Lib.antt. Don't edit it here.
+-- What a block of 256 quants says of its floats, over the rationals and the integers.
+-- `val` is the number that a finite float stands for.
+from Prim.Native.Nat use suc, ℕ, ◌*◌ as ◌*ℕ◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌, ◌^◌
+from RattleFloats.Value use IsFinite, val
+from Rattle.mul_row.types use BlockQ8K
+from RattleIeee.Arithmetic use div, mul, ties_even, to_whole
+from RattleIeee.Convert use to_signed
+from RattleIeee.Float use Float, binary32, fin
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ, ◌+ℤ◌
+from native.List use drop, get_elem?, length, replicate, take
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌≤◌
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- Element i of the list is v.
+abbrev pub At : {A : Type 0} → List A → ℕ → A → Type 0
+At list i v = get_elem? list i ≡ some v
+
+abbrev pub int : ℤ → ℚ
+int (pos n) = nat n
+int (negsuc n) = neg (nat (suc n))
+
+abbrev pub AllFinite : List Float → Type 0
+AllFinite x = (i : ℕ) (v : Float) → At x i v → IsFinite v
+
+abbrev pub IsZero : Float → Type 0
+IsZero v = val v ≡ 𝟘
+
+abbrev pub AllWithin : List Float → Float → Type 0
+AllWithin x p = (i : ℕ) (v : Float) → At x i v → abs (val v) ≤ abs (val p)
+
+-- p is element k, and each one before it is smaller.
+abbrev pub IsFirst : List Float → Float → ℕ → Type 0
+IsFirst x p k =
+    At x k p × ((i : ℕ) (v : Float) → i <ℕ k → At x i v → abs (val v) < abs (val p))
+
+abbrev pub IsSomeFirst : List Float → Float → Type 0
+IsSomeFirst x p = (k : ℕ) × IsFirst x p k
+
+-- ---- the steps
+
+-- 127 * (1 + 2^-24), the largest that iscale * v can be
+abbrev pub reach : ℚ
+reach = nat 127 * (𝟙 + 1 // (2 ^ 24))
+
+-- 1/2 + 2^-18: the rounding to an integer, and that of the product
+abbrev pub slack : ℚ
+slack = 1 // 2 + 1 // (2 ^ 18)
+
+abbrev pub IsSmall : Float → Float → Type 0
+IsSmall s v = abs (val s * val v) ≤ reach
+
+abbrev pub AllSmall : Float → List Float → Type 0
+AllSmall s x = (i : ℕ) (v : Float) → At x i v → IsSmall s v
+
+abbrev pub InRange : ℤ → Type 0
+InRange q = magnitude q ≤ℕ 127
+
+abbrev pub AllInRange : List ℤ → Type 0
+AllInRange qs = (i : ℕ) (q : ℤ) → At qs i q → InRange q
+
+abbrev pub IsNear : Float → Float → ℤ → Type 0
+IsNear s v q = abs (int q - val s * val v) ≤ slack
+
+abbrev pub AllNear : Float → List Float → List ℤ → Type 0
+AllNear s x qs = (i : ℕ) (v : Float) (q : ℤ) → At x i v → At qs i q → IsNear s v q
+
+-- What the operations give, each rounded to an f32: round_ties_even (s * v), cut to an integer.
+abbrev pub computed_quant : Float → Float → ℤ
+computed_quant s v = to_signed 7 (to_whole ties_even binary32 (mul binary32 s v))
+
+abbrev pub AllComputed : Float → List Float → List ℤ → Type 0
+AllComputed s x qs = (i : ℕ) (v : Float) (q : ℤ) → At x i v → At qs i q → q ≡ computed_quant s v
+
+-- -127 / p, and 1 over that
+abbrev pub computed_scale : Float → Float
+computed_scale p = div binary32 (fin true 127 (pos 0)) p
+
+abbrev pub computed_d : Float → Float
+computed_d p = div binary32 (fin false 1 (pos 0)) (computed_scale p)
+
+-- ---- the result
+
+abbrev pub sum : List ℤ → ℤ
+sum [] = pos 0
+sum (q ∷ qs) = q +ℤ sum qs
+
+abbrev pub AreSums : List ℤ → List ℤ → Type 0
+AreSums qs bsums = (j : ℕ) → j <ℕ 16 → At bsums j (sum (take 16 (drop (16 *ℕ j) qs)))
+
+-- 127 / 2^128, about 3.7e-37
+abbrev pub tiny : ℚ
+tiny = 127 // (2 ^ 128)
+
+-- 2^-119, about 1.5e-36: from there on, d isn't subnormal
+abbrev pub usual : ℚ
+usual = 1 // (2 ^ 119)
+
+-- 1/2 + 9 * 2^-18 = 0.5000343.., and 1/2 + 3 * 2^-18 = 0.5000114..
+abbrev pub bound : ℚ
+bound = 1 // 2 + 9 // (2 ^ 18)
+
+abbrev pub usual_bound : ℚ
+usual_bound = 1 // 2 + 3 // (2 ^ 18)
+
+abbrev pub Decodes : ℚ → List Float → Float → List ℤ → Type 0
+Decodes c x d qs = (i : ℕ) (v : Float) (q : ℤ)
+    → At x i v → At qs i q → abs (val d * int q - val v) ≤ c * abs (val d)
+
+-- Every element is so small that 127 over it overflows, and the block is all zeros.
+pub record IsFlushed (x : List Float) (d : Float) (qs : List ℤ) : Type 0 where
+  pub all_tiny : (i : ℕ) (v : Float) → At x i v → abs (val v) ≤ tiny
+  pub no_scale : d ≡ fin false 0 (pos 0)
+  pub no_quants : qs ≡ replicate 256 (pos 0)
+
+-- p is the first element of the largest magnitude, and its quant is -127.
+pub record IsScaled (x : List Float) (d : Float) (qs : List ℤ) (k : ℕ) (p : Float) : Type 0 where
+  pub first : IsFirst x p k
+  pub largest : AllWithin x p
+  pub not_tiny : tiny < abs (val p)
+  pub lowest : At qs k (negsuc 126)
+  pub scale : abs (nat 127 * val d + val p) ≤ 1 // (2 ^ 21) * abs (val p)
+  pub decodes : Decodes bound x d qs
+  pub decodes_usual : usual ≤ abs (val p) → Decodes usual_bound x d qs
+  -- Not an error bound, but that d and the quants are bit for bit those of llama.cpp's operations.
+  pub exact_d : d ≡ computed_d p
+  pub exact_quants : AllComputed (computed_scale p) x qs
+
+abbrev pub IsQuantized : List Float → Float → List ℤ → List ℤ → Type 0
+IsQuantized x d qs bsums =
+    IsFinite d × (length qs ≡ 256) × (length bsums ≡ 16) × AllInRange qs × AreSums qs bsums
+      × (IsFlushed x d qs ⊎ ((k : ℕ) × (p : Float) × IsScaled x d qs k p))
+
+-- Block i is made of the floats from 256 i on.
+abbrev pub AreQuantized : List Float → List BlockQ8K → Type 0
+AreQuantized x y =
+    (i : ℕ) (b : BlockQ8K) → At y i b → IsQuantized (take 256 (drop (256 *ℕ i) x)) b.d b.qs b.bsums

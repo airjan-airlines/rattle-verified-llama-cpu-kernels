@@ -1,0 +1,172 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Values
+pub mod Loops
+pub mod Evidence
+
+from Rattle.elementwise.crate.needs use
+    vec_add_inplace_f32-loop-i-preserved-goal,
+    vec_add_inplace_f32-returns-clause-ieee-goal,
+    vec_add_inplace_f32-returns-clause-real-goal,
+    vec_add_inplace_f32-returns-clause-sign-goal,
+    vec_add_inplace_f32-returns-clause-special-goal,
+    vec_mul_inplace_f32-loop-i-preserved-goal,
+    vec_mul_inplace_f32-returns-clause-ieee-goal,
+    vec_mul_inplace_f32-returns-clause-real-goal,
+    vec_mul_inplace_f32-returns-clause-sign-goal,
+    vec_mul_inplace_f32-returns-clause-special-goal,
+    vec_add_f32-loop-i-preserved-goal,
+    vec_add_f32-returns-clause-ieee-goal,
+    vec_add_f32-returns-clause-real-goal,
+    vec_add_f32-returns-clause-sign-goal,
+    vec_add_f32-returns-clause-special-goal,
+    vec_mul_f32-loop-i-preserved-goal,
+    vec_mul_f32-returns-clause-ieee-goal,
+    vec_mul_f32-returns-clause-real-goal,
+    vec_mul_f32-returns-clause-sign-goal,
+    vec_mul_f32-returns-clause-special-goal,
+    vec_scale_f32-loop-i-preserved-goal,
+    vec_scale_f32-returns-clause-ieee-goal,
+    vec_scale_f32-returns-clause-real-goal,
+    vec_scale_f32-returns-clause-sign-goal,
+    vec_scale_f32-returns-clause-special-goal
+from Rattle.elementwise.crate.proofs.Loops use
+    mapped_end, mapped_step, mapped_weaken, same_element, updated_step, zipped_end, zipped_step, zipped_weaken
+from Rattle.elementwise.crate.proofs.Values use
+    product_of_gives, product_rounds, product_sign, product_special, sum_of_gives, sum_rounds,
+    sum_sign, sum_special
+from Rattle.elementwise.specs use
+    IsProduct, IsSum, ProductRounds, ProductSign, ProductSpecial, ScaledBy,
+    SumRounds, SumSign, SumSpecial, Mapped, Zipped
+from std.Path use refl, subst, subst₂, sym
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub vec_add_f32-loop-i-preserved {𝓁} : vec_add_f32-loop-i-preserved-goal {𝓁}
+vec_add_f32-loop-i-preserved known =
+    zipped_step IsSum known.loop-i.invariant known.loop-i-test.is (grind_qf only (known.loop-i-test.is, known.len.range))
+      λ x y at_x at_y.
+        subst₂ (λ a b. IsSum a b known.add-z.result) (same_element known.args.x.now known.loop-i.i known.element-x.is at_x) (same_element known.args.y.now known.loop-i.i known.element-y.is at_y)
+          (sum_of_gives known.element-x.value known.element-y.value known.ranges-x.value.0 known.ranges-y.value.0
+            known.add-z.ensures.value)
+
+pub vec_add_f32-returns-clause-ieee {𝓁} : vec_add_f32-returns-clause-ieee-goal {𝓁}
+vec_add_f32-returns-clause-ieee known =
+    subst (Zipped IsSum known.args.x.now known.args.y.now) (sym known.end-z)
+      (zipped_end IsSum known.loop-i.invariant known.loop-i-test.is known.requires.same_x known.requires.same_y)
+
+pub vec_add_f32-returns-clause-real {𝓁} : vec_add_f32-returns-clause-real-goal {𝓁}
+vec_add_f32-returns-clause-real known =
+    zipped_weaken IsSum SumRounds sum_rounds (vec_add_f32-returns-clause-ieee known)
+
+pub vec_add_f32-returns-clause-sign {𝓁} : vec_add_f32-returns-clause-sign-goal {𝓁}
+vec_add_f32-returns-clause-sign known =
+    zipped_weaken IsSum SumSign sum_sign (vec_add_f32-returns-clause-ieee known)
+
+pub vec_add_f32-returns-clause-special {𝓁} : vec_add_f32-returns-clause-special-goal {𝓁}
+vec_add_f32-returns-clause-special known =
+    zipped_weaken IsSum SumSpecial sum_special (vec_add_f32-returns-clause-ieee known)
+
+pub vec_mul_f32-loop-i-preserved {𝓁} : vec_mul_f32-loop-i-preserved-goal {𝓁}
+vec_mul_f32-loop-i-preserved known =
+    zipped_step IsProduct known.loop-i.invariant known.loop-i-test.is (grind_qf only (known.loop-i-test.is, known.len.range))
+      λ x y at_x at_y.
+        subst₂ (λ a b. IsProduct a b known.mul-z.result) (same_element known.args.x.now known.loop-i.i known.element-x.is at_x) (same_element known.args.y.now known.loop-i.i known.element-y.is at_y)
+          (product_of_gives known.element-x.value known.element-y.value known.ranges-x.value.0 known.ranges-y.value.0
+            known.mul-z.ensures.value)
+
+pub vec_mul_f32-returns-clause-ieee {𝓁} : vec_mul_f32-returns-clause-ieee-goal {𝓁}
+vec_mul_f32-returns-clause-ieee known =
+    subst (Zipped IsProduct known.args.x.now known.args.y.now) (sym known.end-z)
+      (zipped_end IsProduct known.loop-i.invariant known.loop-i-test.is known.requires.same_x known.requires.same_y)
+
+pub vec_mul_f32-returns-clause-real {𝓁} : vec_mul_f32-returns-clause-real-goal {𝓁}
+vec_mul_f32-returns-clause-real known =
+    zipped_weaken IsProduct ProductRounds product_rounds (vec_mul_f32-returns-clause-ieee known)
+
+pub vec_mul_f32-returns-clause-sign {𝓁} : vec_mul_f32-returns-clause-sign-goal {𝓁}
+vec_mul_f32-returns-clause-sign known =
+    zipped_weaken IsProduct ProductSign product_sign (vec_mul_f32-returns-clause-ieee known)
+
+pub vec_mul_f32-returns-clause-special {𝓁} : vec_mul_f32-returns-clause-special-goal {𝓁}
+vec_mul_f32-returns-clause-special known =
+    zipped_weaken IsProduct ProductSpecial product_special (vec_mul_f32-returns-clause-ieee known)
+
+pub vec_scale_f32-loop-i-preserved {𝓁} : vec_scale_f32-loop-i-preserved-goal {𝓁}
+vec_scale_f32-loop-i-preserved known =
+    let v = known.args.v in
+    mapped_step (λ x z. IsProduct x v z) known.loop-i.invariant known.loop-i-test.is (grind_qf only (known.loop-i-test.is, known.len.range))
+      λ x at_x.
+        subst (λ a. IsProduct a v known.mul-y.result) (same_element known.loop-i.y known.loop-i.i known.element-y.is at_x)
+          (product_of_gives known.element-y.value v known.ranges-y.value.0 known.ranges.v.0 known.mul-y.ensures.value)
+
+pub vec_scale_f32-returns-clause-ieee {𝓁} : vec_scale_f32-returns-clause-ieee-goal {𝓁}
+vec_scale_f32-returns-clause-ieee known =
+    subst (Mapped (ScaledBy known.args.v IsProduct) known.args.y.old) (sym known.end-y)
+      (mapped_end (ScaledBy known.args.v IsProduct) known.loop-i.invariant known.loop-i-test.is)
+
+pub vec_scale_f32-returns-clause-real {𝓁} : vec_scale_f32-returns-clause-real-goal {𝓁}
+vec_scale_f32-returns-clause-real known =
+    mapped_weaken (ScaledBy known.args.v IsProduct) (ScaledBy known.args.v ProductRounds)
+      (λ x z. product_rounds x known.args.v z) (vec_scale_f32-returns-clause-ieee known)
+
+pub vec_scale_f32-returns-clause-sign {𝓁} : vec_scale_f32-returns-clause-sign-goal {𝓁}
+vec_scale_f32-returns-clause-sign known =
+    mapped_weaken (ScaledBy known.args.v IsProduct) (ScaledBy known.args.v ProductSign)
+      (λ x z. product_sign x known.args.v z) (vec_scale_f32-returns-clause-ieee known)
+
+pub vec_scale_f32-returns-clause-special {𝓁} : vec_scale_f32-returns-clause-special-goal {𝓁}
+vec_scale_f32-returns-clause-special known =
+    mapped_weaken (ScaledBy known.args.v IsProduct) (ScaledBy known.args.v ProductSpecial)
+      (λ x z. product_special x known.args.v z) (vec_scale_f32-returns-clause-ieee known)
+
+pub vec_add_inplace_f32-loop-i-preserved {𝓁} : vec_add_inplace_f32-loop-i-preserved-goal {𝓁}
+vec_add_inplace_f32-loop-i-preserved known =
+    updated_step IsSum known.loop-i.invariant known.loop-i-test.is (grind_qf only (known.loop-i-test.is, known.len.range))
+      λ x y at_x at_y.
+        subst₂ (λ a b. IsSum a b known.add-z.result) (same_element known.loop-i.z known.loop-i.i known.element-z.is at_x) (same_element known.args.y.now known.loop-i.i known.element-y.is at_y)
+          (sum_of_gives known.element-z.value known.element-y.value known.ranges-z.value.0 known.ranges-y.value.0
+            known.add-z.ensures.value)
+
+pub vec_add_inplace_f32-returns-clause-ieee {𝓁} : vec_add_inplace_f32-returns-clause-ieee-goal {𝓁}
+vec_add_inplace_f32-returns-clause-ieee known =
+    subst (Zipped IsSum known.args.z.old known.args.y.now) (sym known.end-z)
+      (zipped_end IsSum known.loop-i.invariant.0 known.loop-i-test.is refl known.requires.same_y)
+
+pub vec_add_inplace_f32-returns-clause-real {𝓁} : vec_add_inplace_f32-returns-clause-real-goal {𝓁}
+vec_add_inplace_f32-returns-clause-real known =
+    zipped_weaken IsSum SumRounds sum_rounds (vec_add_inplace_f32-returns-clause-ieee known)
+
+pub vec_add_inplace_f32-returns-clause-sign {𝓁} : vec_add_inplace_f32-returns-clause-sign-goal {𝓁}
+vec_add_inplace_f32-returns-clause-sign known =
+    zipped_weaken IsSum SumSign sum_sign (vec_add_inplace_f32-returns-clause-ieee known)
+
+pub vec_add_inplace_f32-returns-clause-special {𝓁} : vec_add_inplace_f32-returns-clause-special-goal {𝓁}
+vec_add_inplace_f32-returns-clause-special known =
+    zipped_weaken IsSum SumSpecial sum_special (vec_add_inplace_f32-returns-clause-ieee known)
+
+pub vec_mul_inplace_f32-loop-i-preserved {𝓁} : vec_mul_inplace_f32-loop-i-preserved-goal {𝓁}
+vec_mul_inplace_f32-loop-i-preserved known =
+    updated_step IsProduct known.loop-i.invariant known.loop-i-test.is (grind_qf only (known.loop-i-test.is, known.len.range))
+      λ x y at_x at_y.
+        subst₂ (λ a b. IsProduct a b known.mul-z.result) (same_element known.loop-i.z known.loop-i.i known.element-z.is at_x) (same_element known.args.y.now known.loop-i.i known.element-y.is at_y)
+          (product_of_gives known.element-z.value known.element-y.value known.ranges-z.value.0 known.ranges-y.value.0
+            known.mul-z.ensures.value)
+
+pub vec_mul_inplace_f32-returns-clause-ieee {𝓁} : vec_mul_inplace_f32-returns-clause-ieee-goal {𝓁}
+vec_mul_inplace_f32-returns-clause-ieee known =
+    subst (Zipped IsProduct known.args.z.old known.args.y.now) (sym known.end-z)
+      (zipped_end IsProduct known.loop-i.invariant.0 known.loop-i-test.is refl known.requires.same_y)
+
+pub vec_mul_inplace_f32-returns-clause-real {𝓁} : vec_mul_inplace_f32-returns-clause-real-goal {𝓁}
+vec_mul_inplace_f32-returns-clause-real known =
+    zipped_weaken IsProduct ProductRounds product_rounds (vec_mul_inplace_f32-returns-clause-ieee known)
+
+pub vec_mul_inplace_f32-returns-clause-sign {𝓁} : vec_mul_inplace_f32-returns-clause-sign-goal {𝓁}
+vec_mul_inplace_f32-returns-clause-sign known =
+    zipped_weaken IsProduct ProductSign product_sign (vec_mul_inplace_f32-returns-clause-ieee known)
+
+pub vec_mul_inplace_f32-returns-clause-special {𝓁} : vec_mul_inplace_f32-returns-clause-special-goal {𝓁}
+vec_mul_inplace_f32-returns-clause-special known =
+    zipped_weaken IsProduct ProductSpecial product_special (vec_mul_inplace_f32-returns-clause-ieee known)

@@ -1,0 +1,44 @@
+-- Copied by copy-parts.sh from kernels/f16_to_f32/proofs/Lib.antt. Don't edit it here.
+from RattleGenerated.Prelude use ThisTarget
+mod HalfGoal ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.mul_row.crate.needs use f16_to_f32-returns-clause-finite-goal
+from Rattle.mul_row.crate.proofs.Half use decodes_normal, decodes_subnormal
+from RattleFloats.Ieee use binary32, mul, of_bits, round
+from std.Bool use false
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, ◌∙◌, ◌≡◌
+
+pub f16_to_f32-returns-clause-finite {𝓁} : f16_to_f32-returns-clause-finite-goal {𝓁}
+f16_to_f32-returns-clause-finite known = λ usual.
+    let h = known.args.h in
+    let within : h < 65536 = omega only known.ranges in
+    let sign : known.sign.result ≡ h / 32768 * 2147483648 =
+      grind_qf only (known.sign.is, known.bits.is) in
+    let exponent : known.exponent.result ≡ h / 1024 % 32 =
+      omega only (known.exponent.is, known.bits.is) in
+    let fraction : known.fraction.result ≡ h % 1024 =
+      omega only (known.fraction.is, known.bits.is) in
+    let pattern : known.sign.result + (known.exponent.result + 112) * 8388608
+          + known.fraction.result * 8192
+        ≡ h / 32768 * 2147483648 + (h / 1024 % 32 + 112) * 8388608 + h % 1024 * 8192 =
+      omega only (sign, exponent, fraction) in
+    let factor : known.sign.result + 864026624 ≡ h / 32768 * 2147483648 + 864026624 =
+      omega only sign in
+    elim known.if-exponent-eq31.branch [
+      | inl way ↦ absurd (omega only (usual, way.if-exponent-eq31.is, exponent))
+      | inr way ↦ elim way.if-exponent-ne0.branch [
+          | inl normal ↦
+              decodes_normal h _ within usual
+                (λ none. normal.if-exponent-ne0.is (exponent ∙ none))
+                (way.value-is ∙ normal.value-is ∙ normal.from_bits-then-exponent-ne0.ensures.value
+                  ∙ ap (of_bits binary32) pattern)
+          | inr subnormal ↦
+              decodes_subnormal h _ within (omega only (subnormal.if-exponent-ne0.is, exponent))
+                (way.value-is ∙ subnormal.value-is
+                  ∙ ap₂ (mul binary32) (ap (λ (t : ℕ). round binary32 false t 1) fraction)
+                    (subnormal.from_bits-else-exponent-ne0.ensures.value
+                      ∙ ap (of_bits binary32) factor))
+        ]
+    ]

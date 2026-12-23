@@ -1,0 +1,90 @@
+//! llama.cpp's `ggml_vec_add_f32`, `ggml_vec_mul_f32` and `ggml_vec_scale_f32`, as the scalar loops,
+//! and the first two in place.
+
+#![targets("x86_64-linux")]
+
+// The operators' traits on `f32` have no precondition: unlike `+` and `*`, they may give a NaN.
+use core::ops::{Add, Mul};
+
+/// `z[i] = x[i] + y[i]`
+#[total]
+pub fn vec_add_f32(z: &mut [f32], x: &[f32], y: &[f32])
+    requires same_x { length x.now ≡ length z.old }
+    requires same_y { length y.now ≡ length z.old }
+    ensures ieee { specs.Zipped specs.IsSum x.now y.now z.new }
+    ensures real { specs.Zipped specs.SumRounds x.now y.now z.new }
+    ensures sign { specs.Zipped specs.SumSign x.now y.now z.new }
+    ensures special { specs.Zipped specs.SumSpecial x.now y.now z.new }
+{
+    for i in 0..z.len() {
+        z[i] = x[i].add(y[i]);
+    }
+}
+
+/// `z[i] = x[i] * y[i]`
+#[total]
+pub fn vec_mul_f32(z: &mut [f32], x: &[f32], y: &[f32])
+    requires same_x { length x.now ≡ length z.old }
+    requires same_y { length y.now ≡ length z.old }
+    ensures ieee { specs.Zipped specs.IsProduct x.now y.now z.new }
+    ensures real { specs.Zipped specs.ProductRounds x.now y.now z.new }
+    ensures sign { specs.Zipped specs.ProductSign x.now y.now z.new }
+    ensures special { specs.Zipped specs.ProductSpecial x.now y.now z.new }
+{
+    for i in 0..z.len() {
+        z[i] = x[i].mul(y[i]);
+    }
+}
+
+/// `y[i] = y[i] * v`, in place
+#[total]
+pub fn vec_scale_f32(y: &mut [f32], v: f32)
+    ensures ieee { specs.Mapped (specs.ScaledBy v specs.IsProduct) y.old y.new }
+    ensures real { specs.Mapped (specs.ScaledBy v specs.ProductRounds) y.old y.new }
+    ensures sign { specs.Mapped (specs.ScaledBy v specs.ProductSign) y.old y.new }
+    ensures special { specs.Mapped (specs.ScaledBy v specs.ProductSpecial) y.old y.new }
+{
+    for i in 0..y.len() {
+        y[i] = y[i].mul(v);
+    }
+}
+
+/// `z[i] = z[i] + y[i]`, which is upstream's `ggml_vec_add_f32(n, z, z, y)`
+#[total]
+pub fn vec_add_inplace_f32(z: &mut [f32], y: &[f32])
+    requires same_y { length y.now ≡ length z.old }
+    ensures ieee { specs.Zipped specs.IsSum z.old y.now z.new }
+    ensures real { specs.Zipped specs.SumRounds z.old y.now z.new }
+    ensures sign { specs.Zipped specs.SumSign z.old y.now z.new }
+    ensures special { specs.Zipped specs.SumSpecial z.old y.now z.new }
+{
+    for i in 0..z.len() {
+        z[i] = z[i].add(y[i]);
+    }
+}
+
+/// `z[i] = z[i] * y[i]`, which is upstream's `ggml_vec_mul_f32(n, z, z, y)`
+#[total]
+pub fn vec_mul_inplace_f32(z: &mut [f32], y: &[f32])
+    requires same_y { length y.now ≡ length z.old }
+    ensures ieee { specs.Zipped specs.IsProduct z.old y.now z.new }
+    ensures real { specs.Zipped specs.ProductRounds z.old y.now z.new }
+    ensures sign { specs.Zipped specs.ProductSign z.old y.now z.new }
+    ensures special { specs.Zipped specs.ProductSpecial z.old y.now z.new }
+{
+    for i in 0..z.len() {
+        z[i] = z[i].mul(y[i]);
+    }
+}
+
+#[total]
+fn main() {
+    let x: [f32; 3] = [1.5, -2.0, 0.1];
+    let y: [f32; 3] = [0.25, 2.0, 0.2];
+    let mut z: [f32; 3] = [0.0, 0.0, 0.0];
+    vec_add_f32(&mut z, &x, &y);
+    vec_mul_f32(&mut z, &x, &y);
+    vec_scale_f32(&mut z, 0.5);
+    vec_add_inplace_f32(&mut z, &y);
+    vec_mul_inplace_f32(&mut z, &y);
+}

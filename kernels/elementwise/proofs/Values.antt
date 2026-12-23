@@ -1,0 +1,270 @@
+-- What a result of `add` or `mul` at 32 bits says, one float at a time.
+from Prim.Native.Nat use ℕ, ◌*◌ as ◌*ℕ◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.elementwise.specs use
+    IsProduct, IsSum, ProductRounds, ProductSign, ProductSpecial, Rounds, SumRounds, SumSign,
+    SumSpecial, differ, limit
+from RattleFloats.Proofs.FloatOps use HasVal-of_HasValue, Made, add_made, mul_made
+from RattleFloats.Proofs.Fractions use //_le_iff, //_mono, //_pos, //_same, add-//
+from RattleFloats.Proofs.Rounding use fl-neg, fl_of_nonneg, grid_of-//
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use pow_pos
+from RattleFloats.Support.Scale use grid, overflow
+from RattleFloats.Value use HasVal, IsFinite, fl, signed, val
+from RattleIeee.Arithmetic use add, mul, sum
+from RattleIeee.Convert use rounded
+from RattleIeee.Float use
+    Float, binary32, canonicalize, down, fin, inf, is_nan, is_sign_negative, low, nan, up
+from RattleIeee.Round use round
+from RattleSep.Proofs.Floats use rounded_same
+from RattleSep.Proofs.Ieee.Class use fits, is_infinite, is_sign_negative-with_sign, is_zero
+from RattleSep.Proofs.Ieee.Signs use with_sign-round
+from RattleSep.Proofs.Ieee.Exact use units_val
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Kept use drop, kept
+from RattleSep.Proofs.Ieee.Nan use is_nan-add, is_nan-mul, is_nan-round
+from RattleTriples.Tests use T
+from native.Bool use ltb
+from reals.Rational.Rat use neg, ℚ, 𝟘, ◌+◌ as ◌+ℚ◌, ◌//◌, ◌≤◌ as ◌≤ℚ◌, ◌<◌ as ◌<ℚ◌
+from reals.Rational.RatLaws use //_nonneg
+from std.Bool use Bool, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- From the operators' contracts, which round each operand to its own format first
+
+add_canonicalize : (x y : Float) → add binary32 (canonicalize x) (canonicalize y) ≡ add binary32 x y
+add_canonicalize (nan _ _ _) _ = refl
+add_canonicalize (inf _) (nan _ _ _) = refl
+add_canonicalize (inf _) (inf _) = refl
+add_canonicalize (inf _) (fin _ _ _) = refl
+add_canonicalize (fin _ _ _) (nan _ _ _) = refl
+add_canonicalize (fin _ _ _) (inf _) = refl
+add_canonicalize (fin _ _ _) (fin _ _ _) = refl
+
+mul_canonicalize : (x y : Float) → mul binary32 (canonicalize x) (canonicalize y) ≡ mul binary32 x y
+mul_canonicalize (nan _ _ _) _ = refl
+mul_canonicalize (inf _) (nan _ _ _) = refl
+mul_canonicalize (inf _) (inf _) = refl
+mul_canonicalize (inf _) (fin _ _ _) = refl
+mul_canonicalize (fin _ _ _) (nan _ _ _) = refl
+mul_canonicalize (fin _ _ _) (inf _) = refl
+mul_canonicalize (fin _ _ _) (fin _ _ _) = refl
+
+mod _ (x y : Float) {z : Float} (x_fits : T (fits binary32 x)) (y_fits : T (fits binary32 y)) where
+  pub sum_of_gives : canonicalize z ≡ add binary32 (rounded binary32 x) (rounded binary32 y) → IsSum x y z
+  sum_of_gives gives =
+      gives
+      ∙ ap₂ (add binary32) (rounded_same binary32 x x_fits) (rounded_same binary32 y y_fits)
+      ∙ add_canonicalize x y
+
+  pub product_of_gives :
+      canonicalize z ≡ mul binary32 (rounded binary32 x) (rounded binary32 y) → IsProduct x y z
+  product_of_gives gives =
+      gives
+      ∙ ap₂ (mul binary32) (rounded_same binary32 x x_fits) (rounded_same binary32 y y_fits)
+      ∙ mul_canonicalize x y
+
+-- ---- NaN
+
+is_nan-canonicalize : (z : Float) → is_nan (canonicalize z) ≡ is_nan z
+is_nan-canonicalize (nan _ _ _) = refl
+is_nan-canonicalize (inf _) = refl
+is_nan-canonicalize (fin _ _ _) = refl
+
+-- A result that isn't a NaN is known exactly.
+pub exact_number : (z r : Float) → canonicalize z ≡ r → is_nan r ≡ false → z ≡ r
+exact_number (nan _ _ _) r is number = absurd (false≢true (sym number ∙ sym (ap is_nan is)))
+exact_number (inf _) _ is _ = is
+exact_number (fin _ _ _) _ is _ = is
+
+same_nan : (z r : Float) → canonicalize z ≡ r → is_nan z ≡ is_nan r
+same_nan z r is = sym (is_nan-canonicalize z) ∙ ap is_nan is
+
+-- ---- Rounding a fraction
+
+is_sign_negative-round : (s : Bool) (a c : ℕ) → is_sign_negative (round binary32 s a c) ≡ s
+is_sign_negative-round s a c =
+    sym (ap is_sign_negative (with_sign-round s binary32 s a c))
+    ∙ is_sign_negative-with_sign s (round binary32 s a c)
+
+fl_fraction : (a c : ℕ) → 0 < c → fl binary32 (a // c) ≡ grid binary32 a c // (2 ^ low binary32)
+fl_fraction a c positive =
+    fl_of_nonneg binary32 _ (//_nonneg a c)
+    ∙ ap (λ (n : ℕ). n // (2 ^ low binary32)) (grid_of-// binary32 a c positive)
+
+limit_is : overflow binary32 // (2 ^ low binary32) ≡ limit
+limit_is = //_same _ _ _ _ (pow_pos (low binary32)) omega omega
+
+grid_under : (g : ℕ) → g < overflow binary32 → g // (2 ^ low binary32) <ℚ limit
+grid_under g under =
+    let next : g + 1 ≤ overflow binary32 = omega only under in
+    lin (//_mono (g + 1) _ (2 ^ low binary32) next & add-// g 1 (2 ^ low binary32)
+        & //_pos 1 (2 ^ low binary32) omega (pow_pos (low binary32)) & limit_is) (reify atom) unfold follows in tt
+
+grid_over : (g : ℕ) → overflow binary32 ≤ g → limit ≤ℚ g // (2 ^ low binary32)
+grid_over g over =
+    lin (//_mono _ _ (2 ^ low binary32) over & limit_is) (reify atom) unfold follows in tt
+
+round_over : (s : Bool) (a c : ℕ) → overflow binary32 ≤ grid binary32 a c → round binary32 s a c ≡ inf s
+round_over s a c over =
+    let refused : ltb (grid binary32 a c) (overflow binary32) ≡ false = grind_qf only over in
+    rw refused refl
+
+round_under : (s : Bool) (a c : ℕ) → grid binary32 a c < overflow binary32
+    → HasVal (round binary32 s a c) (signed s (grid binary32 a c // (2 ^ low binary32)))
+round_under s a c under =
+    HasVal-of_HasValue _ s _ _ (pow_pos (low binary32)) (
+      units_val binary32 s (kept 24 (a *ℕ 2 ^ low binary32) c) (drop 24 (a *ℕ 2 ^ low binary32) c) under)
+
+abbrev size_of : (a c : ℕ) → ℚ
+size_of a c = grid binary32 a c // (2 ^ low binary32)
+
+pub rounds_of_round : (s : Bool) (a c : ℕ) → 0 < c → Rounds (signed s (a // c)) (round binary32 s a c)
+rounds_of_round false a c positive =
+    let is = fl_fraction a c positive in
+    let nonneg : 𝟘 ≤ℚ size_of a c = //_nonneg _ _ in
+    let cases : (grid binary32 a c < overflow binary32) ⊎ (overflow binary32 ≤ grid binary32 a c) = omega in
+    elim cases [
+      | inl under ↦
+          let less = grid_under _ under in
+          inl (lin (is & nonneg & less) (reify atom) unfold follows in tt,
+            lin (is & less) (reify atom) unfold follows in tt,
+            subst (HasVal (round binary32 false a c)) (sym is) (round_under false a c under))
+      | inr over ↦ inr (inl (lin (is & grid_over _ over) (reify atom) unfold follows in tt, round_over false a c over))
+    ]
+rounds_of_round true a c positive =
+    let is = fl-neg binary32 (a // c) ∙ ap neg (fl_fraction a c positive) in
+    let nonneg : 𝟘 ≤ℚ size_of a c = //_nonneg _ _ in
+    let cases : (grid binary32 a c < overflow binary32) ⊎ (overflow binary32 ≤ grid binary32 a c) = omega in
+    elim cases [
+      | inl under ↦
+          let less = grid_under _ under in
+          inl (lin (is & less) (reify atom) unfold follows in tt,
+            lin (is & nonneg & less) (reify atom) unfold follows in tt,
+            subst (HasVal (round binary32 true a c)) (sym is) (round_under true a c under))
+      | inr over ↦ inr (inr (lin (is & grid_over _ over) (reify atom) unfold follows in tt, round_over true a c over))
+    ]
+
+-- ---- The real value
+
+rounds_of_made : {q : ℚ} {z r : Float} → Made binary32 r q → canonicalize z ≡ r → Rounds q z
+rounds_of_made {z} (s, a, c, positive, is_round, value) is =
+    let same = exact_number z _ (is ∙ is_round) (is_nan-round binary32 s a c) in
+    subst₂ Rounds (sym value) (sym same) (rounds_of_round s a c positive)
+
+pub sum_rounds : (x y z : Float) → IsSum x y z → SumRounds x y z
+sum_rounds x y _ is x_fin y_fin = rounds_of_made (add_made binary32 x y x_fin y_fin) is
+
+pub product_rounds : (x y z : Float) → IsProduct x y z → ProductRounds x y z
+product_rounds x y _ is x_fin y_fin = rounds_of_made (mul_made binary32 x y x_fin y_fin) is
+
+-- ---- Signs
+
+sign_of_made : {q : ℚ} {z r : Float} → Made binary32 r q → canonicalize z ≡ r
+    → (𝟘 <ℚ q → is_sign_negative z ≡ false) × (q <ℚ 𝟘 → is_sign_negative z ≡ true)
+sign_of_made {q} {z} (s, a, c, positive, is_round, value) is =
+    let same = exact_number z _ (is ∙ is_round) (is_nan-round binary32 s a c) in
+    let sign : is_sign_negative z ≡ s = ap is_sign_negative same ∙ is_sign_negative-round s a c in
+    by_sign s value sign
+  where
+    by_sign : (t : Bool) → q ≡ signed t (a // c) → is_sign_negative z ≡ t
+        → (𝟘 <ℚ q → is_sign_negative z ≡ false) × (q <ℚ 𝟘 → is_sign_negative z ≡ true)
+    by_sign false value sign = (λ _. sign,
+      λ below. absurd (lin (below & value & //_nonneg a c) (reify atom) unfold follows in tt))
+    by_sign true value sign = (
+      λ above. absurd (lin (above & value & //_nonneg a c) (reify atom) unfold follows in tt),
+      λ _. sign)
+
+same_fraction : (a c b d : ℕ) → 0 < c → 0 < d → a // c ≡ b // d → a *ℕ d ≡ b *ℕ c
+same_fraction a c b d c_pos d_pos same =
+    omega only (
+      (//_le_iff a c b d c_pos d_pos).0 (lin same (reify atom) unfold follows in tt),
+      (//_le_iff b d a c d_pos c_pos).0 (lin same (reify atom) unfold follows in tt))
+
+-- Equal sizes of opposite signs give +0.
+sum_cancels : (s : Bool) (a b c : ℕ) → a ≡ b → is_sign_negative (sum binary32 s a (not s) b c) ≡ false
+sum_cancels false a b c same =
+    let not_less : ltb a b ≡ false = grind_qf only same in
+    rw not_less (is_sign_negative-round false (a - b) c)
+sum_cancels true a b c same =
+    let not_less : ltb a b ≡ false = grind_qf only same in
+    let not_more : ltb b a ≡ false = grind_qf only same in
+    rw (not_less, not_more) (is_sign_negative-round false (a - b) c)
+
+-- An exact zero is negative only if both operands are.
+zero_sum : (x y : Float) → IsFinite x → IsFinite y → val x +ℚ val y ≡ 𝟘
+    → is_sign_negative (add binary32 x y) ≡ (is_sign_negative x && is_sign_negative y)
+unfolding val
+zero_sum (fin false m e) (fin false n d) _ _ _ =
+    is_sign_negative-round false (m *ℕ up e *ℕ down d + n *ℕ up d *ℕ down e) (down e *ℕ down d)
+zero_sum (fin true m e) (fin true n d) _ _ _ =
+    is_sign_negative-round true (m *ℕ up e *ℕ down d + n *ℕ up d *ℕ down e) (down e *ℕ down d)
+zero_sum (fin false m e) (fin true n d) _ _ is_zero =
+    sum_cancels false _ _ (down e *ℕ down d) (same_fraction (m *ℕ up e) (down e) (n *ℕ up d) (down d) (down_pos e) (down_pos d)
+      (lin is_zero (reify atom) unfold follows in tt))
+zero_sum (fin true m e) (fin false n d) _ _ is_zero =
+    sum_cancels true _ _ (down e *ℕ down d) (same_fraction (m *ℕ up e) (down e) (n *ℕ up d) (down d) (down_pos e) (down_pos d)
+      (lin is_zero (reify atom) unfold follows in tt))
+zero_sum (nan _ _ _) _ never _ _ = absurd never
+zero_sum (inf _) _ never _ _ = absurd never
+zero_sum _ (nan _ _ _) _ never _ = absurd never
+zero_sum _ (inf _) _ never _ = absurd never
+
+pub sum_sign : (x y z : Float) → IsSum x y z → SumSign x y z
+sum_sign x y z is x_fin y_fin =
+    let made = add_made binary32 x y x_fin y_fin in
+    let signs = sign_of_made made is in
+    let number : is_nan (add binary32 x y) ≡ false = ap is_nan made.4 ∙ is_nan-round binary32 made.0 made.1 made.2 in
+    (signs.0, signs.1, λ is_zero. ap is_sign_negative (exact_number z _ is number) ∙ zero_sum x y x_fin y_fin is_zero)
+
+sign_of_product : (x y : Float) → is_nan (mul binary32 x y) ≡ false
+    → is_sign_negative (mul binary32 x y) ≡ differ (is_sign_negative x) (is_sign_negative y)
+sign_of_product (fin s m e) (fin t n d) _ = is_sign_negative-round (differ s t) (m *ℕ up e *ℕ (n *ℕ up d)) (down e *ℕ down d)
+sign_of_product (fin s m e) (inf t) number = grind_qf
+sign_of_product (inf s) (fin t n d) number = grind_qf
+sign_of_product (inf s) (inf t) _ = refl
+sign_of_product (nan _ _ _) _ never = absurd (false≢true (sym never))
+sign_of_product (inf _) (nan _ _ _) never = absurd (false≢true (sym never))
+sign_of_product (fin _ _ _) (nan _ _ _) never = absurd (false≢true (sym never))
+
+pub product_sign : (x y z : Float) → IsProduct x y z → ProductSign x y z
+product_sign x y z is number =
+    let other = sym (same_nan z _ is) ∙ number in
+    ap is_sign_negative (exact_number z _ is other) ∙ sign_of_product x y other
+
+-- ---- NaN and infinite operands
+
+infinite_sum : (x y : Float) (s : Bool) → is_nan (add binary32 x y) ≡ false → (x ≡ inf s) ⊎ (y ≡ inf s)
+    → add binary32 x y ≡ inf s
+infinite_sum (inf _) (inf _) _ number which = grind_qf only (number, which)
+infinite_sum (inf _) (fin _ _ _) _ _ which = grind_qf only which
+infinite_sum (fin _ _ _) (inf _) _ _ which = grind_qf only which
+infinite_sum (fin _ _ _) (fin _ _ _) _ _ which = absurd (grind_qf only which)
+infinite_sum (nan _ _ _) _ _ never _ = absurd (false≢true (sym never))
+infinite_sum (inf _) (nan _ _ _) _ never _ = absurd (false≢true (sym never))
+infinite_sum (fin _ _ _) (nan _ _ _) _ never _ = absurd (false≢true (sym never))
+
+pub sum_special : (x y z : Float) → IsSum x y z → SumSpecial x y z
+sum_special x y z is =
+    (same_nan z _ is ∙ is_nan-add binary32 x y,
+      λ s number which.
+        let other = sym (same_nan z _ is) ∙ number in
+        exact_number z _ is other ∙ infinite_sum x y s other which)
+
+infinite_product : (x y : Float) → is_nan (mul binary32 x y) ≡ false → (is_infinite x || is_infinite y) ≡ true
+    → mul binary32 x y ≡ inf (differ (is_sign_negative x) (is_sign_negative y))
+unfolding is_infinite
+infinite_product (inf _) (inf _) _ _ = refl
+infinite_product (inf _) (fin _ _ _) number _ = grind_qf only number
+infinite_product (fin _ _ _) (inf _) number _ = grind_qf only number
+infinite_product (fin _ _ _) (fin _ _ _) _ never = absurd (false≢true never)
+infinite_product (nan _ _ _) _ never _ = absurd (false≢true (sym never))
+infinite_product (inf _) (nan _ _ _) never _ = absurd (false≢true (sym never))
+infinite_product (fin _ _ _) (nan _ _ _) never _ = absurd (false≢true (sym never))
+
+pub product_special : (x y z : Float) → IsProduct x y z → ProductSpecial x y z
+product_special x y z is =
+    (same_nan z _ is ∙ is_nan-mul binary32 x y,
+      λ number which.
+        let other = sym (same_nan z _ is) ∙ number in
+        exact_number z _ is other ∙ infinite_product x y other which)

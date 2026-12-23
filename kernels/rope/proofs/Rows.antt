@@ -1,0 +1,21 @@
+-- The table and the rotation of a whole row give the claim by exact angles.
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.rope.crate.proofs.Compose use rope_pair
+from Rattle.rope.specs use IsRope, IsRotated, IsTable
+from RattleIeee.Float use Float
+from RattleIntegers.Integer use ℤ
+from native.List use get_elem?, length
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+pub rows : (p : ℤ) (fs xs table ys : List Float)
+    → IsTable p fs table → IsRotated xs table ys → IsRope p fs xs ys
+rows p fs xs table ys (many, each) (same, rotated) =
+    (same, λ k f x0 x1 y0 y1 at_f at_x0 at_x1 at_y0 at_y1.
+      let inside = at_bound fs k at_f in
+      let (c, at_c) = has_some table (2 * k) (omega only (inside, many)) in
+      let (s, at_s) = has_some table (2 * k + 1) (omega only (inside, many)) in
+      rope_pair p f x0 x1 c s y0 y1 (each k f c s at_f at_c at_s)
+        (rotated k x0 x1 c s y0 y1 at_x0 at_x1 at_c at_s at_y0 at_y1).1)

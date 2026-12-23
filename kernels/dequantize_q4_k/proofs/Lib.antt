@@ -1,0 +1,144 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Half
+pub mod HalfGoal
+pub mod Products
+pub mod Element
+pub mod Loops
+pub mod Pinned
+pub mod Checks
+
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.dequantize_q4_k.crate.needs use
+    dequantize_row_q4_k-loop-l-preserved-goal, dequantize_row_q4_k-not_nan_mul-y-goal,
+    dequantize_row_q4_k-not_nan_sub-y-goal, dequantize_row_q4_k-returns-clause-near-goal,
+    dequantize_row_q4_k-returns-clause-rounded-goal, get_scale_min_k4-returns-clause-min-goal,
+    get_scale_min_k4-returns-clause-scale-goal, load_half-returns-goal,
+    main-dequantize_row_q4_k-requires-clause-finite-goal
+from Rattle.dequantize_q4_k.crate.proofs.Element use
+    even_quant, is_get_or, min_high, min_low, near_of_rounds, odd_quant, scale_high, scale_low, turn
+from Rattle.dequantize_q4_k.crate.proofs.Checks use same_bytes
+from Rattle.dequantize_q4_k.crate.proofs.Loops use filled_end, filled_next
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.dequantize_q4_k.specs use Each, Rounds, d, dmin, exact, min_of, quant, scale
+from Rattle.dequantize_q4_k.specs.Half use Decodes, exponent
+from RattleIeee.Float use Float, is_nan
+from RattleTriples.Tests use T
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use cond, false, not, true
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.dequantize_q4_k.crate.proofs.HalfGoal use f16_to_f32-returns-clause-finite
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub load_half-returns {𝓁} : load_half-returns-goal {𝓁}
+load_half-returns known =
+    let x = known.args.x.now in
+    omega only (is_get_or x _ _ known.element-x.is, is_get_or x _ _ known.element-x-2.is)
+
+pub get_scale_min_k4-returns-clause-scale {𝓁} : get_scale_min_k4-returns-clause-scale-goal {𝓁}
+get_scale_min_k4-returns-clause-scale known =
+    let x = known.args.x.now in
+    let at = known.args.at in
+    let j = known.args.j in
+    elim known.if-j-lt4.branch [
+      | inl way ↦
+          ap (λ p. p.0) way.value-is
+          ∙ scale_low x at known.q.result j known.q.is _ way.if-j-lt4.is (is_get_or x _ _ way.element-x.is)
+      | inr way ↦
+          ap (λ p. p.0) way.value-is
+          ∙ scale_high x at known.q.result j known.q.is _ _ way.if-j-lt4.is way.ranges-x.value
+            (is_get_or x _ _ way.element-x.is) (is_get_or x _ _ way.element-x-2.is)
+    ]
+
+pub get_scale_min_k4-returns-clause-min {𝓁} : get_scale_min_k4-returns-clause-min-goal {𝓁}
+get_scale_min_k4-returns-clause-min known =
+    let x = known.args.x.now in
+    let at = known.args.at in
+    let j = known.args.j in
+    elim known.if-j-lt4.branch [
+      | inl way ↦
+          ap (λ p. p.1) way.value-is
+          ∙ min_low x at known.q.result j known.q.is _ way.if-j-lt4.is (is_get_or x _ _ way.element-x-2.is)
+      | inr way ↦
+          ap (λ p. p.1) way.value-is
+          ∙ min_high x at known.q.result j known.q.is _ _ way.if-j-lt4.is way.ranges-low.low way.ranges-x-2.value
+            (is_get_or x _ _ way.element-x.is) (is_get_or x _ _ way.element-x-3.is)
+    ]
+
+number : {x : Float} → is_nan x ≡ false → T (not (is_nan x))
+number is = subst (λ b. T (not b)) (sym is) tt
+
+pub dequantize_row_q4_k-not_nan_mul-y {𝓁} : dequantize_row_q4_k-not_nan_mul-y-goal {𝓁}
+dequantize_row_q4_k-not_nan_mul-y known =
+    let x = known.args.x.now in
+    number (turn x known.ranges.x-items known.loop-b.b known.loop-j.j known.loop-l.l known.at.result
+        known.load_half.result known.load_half-2.result known.get_scale_min_k4-sc.result.0 known.get_scale_min_k4-sc.result.1
+        known.element-x.value known.if-j-eq0.q
+        known.f16_to_f32-d.result known.f16_to_f32-min.result known.d1.result known.m1.result
+        known.loop-j-test.is known.loop-l-test.is
+        (known.requires.finite known.loop-b.b (omega only (known.loop-b-test.is, known.nb.is, known.len.ensures.value, known.requires.blocks)))
+        known.at.is known.load_half.ensures.value known.load_half-2.ensures.value
+        known.get_scale_min_k4-sc.ensures.scale known.get_scale_min_k4-sc.ensures.min
+        (is_get_or x _ _ known.element-x.is)
+        (elim known.if-j-eq0.branch [
+          | inl way ↦ way.q-is ∙ way.q.is ∙ even_quant known.loop-j.j known.element-x.value way.if-j-eq0.is
+          | inr way ↦ way.q-is ∙ way.q.is ∙ odd_quant known.loop-j.j known.element-x.value way.if-j-eq0.is
+        ])
+        known.f16_to_f32-d.ensures.finite known.f16_to_f32-min.ensures.finite known.d1.is known.m1.is).product
+
+pub dequantize_row_q4_k-not_nan_sub-y {𝓁} : dequantize_row_q4_k-not_nan_sub-y-goal {𝓁}
+dequantize_row_q4_k-not_nan_sub-y known =
+    let x = known.args.x.now in
+    number (turn x known.ranges.x-items known.loop-b.b known.loop-j.j known.loop-l.l known.at.result
+        known.load_half.result known.load_half-2.result known.get_scale_min_k4-sc.result.0 known.get_scale_min_k4-sc.result.1
+        known.element-x.value known.if-j-eq0.q
+        known.f16_to_f32-d.result known.f16_to_f32-min.result known.d1.result known.m1.result
+        known.loop-j-test.is known.loop-l-test.is
+        (known.requires.finite known.loop-b.b (omega only (known.loop-b-test.is, known.nb.is, known.len.ensures.value, known.requires.blocks)))
+        known.at.is known.load_half.ensures.value known.load_half-2.ensures.value
+        known.get_scale_min_k4-sc.ensures.scale known.get_scale_min_k4-sc.ensures.min
+        (is_get_or x _ _ known.element-x.is)
+        (elim known.if-j-eq0.branch [
+          | inl way ↦ way.q-is ∙ way.q.is ∙ even_quant known.loop-j.j known.element-x.value way.if-j-eq0.is
+          | inr way ↦ way.q-is ∙ way.q.is ∙ odd_quant known.loop-j.j known.element-x.value way.if-j-eq0.is
+        ])
+        known.f16_to_f32-d.ensures.finite known.f16_to_f32-min.ensures.finite known.d1.is known.m1.is).sum
+
+pub dequantize_row_q4_k-loop-l-preserved {𝓁} : dequantize_row_q4_k-loop-l-preserved-goal {𝓁}
+dequantize_row_q4_k-loop-l-preserved known =
+    let x = known.args.x.now in
+    let (_, before) = known.loop-l.invariant in
+    (omega only (known.l.is, known.loop-l-test.is),
+      filled_next before (omega only known.l.is) (turn x known.ranges.x-items known.loop-b.b known.loop-j.j known.loop-l.l known.at.result
+        known.load_half.result known.load_half-2.result known.get_scale_min_k4-sc.result.0 known.get_scale_min_k4-sc.result.1
+        known.element-x.value known.if-j-eq0.q
+        known.f16_to_f32-d.result known.f16_to_f32-min.result known.d1.result known.m1.result
+        known.loop-j-test.is known.loop-l-test.is
+        (known.requires.finite known.loop-b.b (omega only (known.loop-b-test.is, known.nb.is, known.len.ensures.value, known.requires.blocks)))
+        known.at.is known.load_half.ensures.value known.load_half-2.ensures.value
+        known.get_scale_min_k4-sc.ensures.scale known.get_scale_min_k4-sc.ensures.min
+        (is_get_or x _ _ known.element-x.is)
+        (elim known.if-j-eq0.branch [
+          | inl way ↦ way.q-is ∙ way.q.is ∙ even_quant known.loop-j.j known.element-x.value way.if-j-eq0.is
+          | inr way ↦ way.q-is ∙ way.q.is ∙ odd_quant known.loop-j.j known.element-x.value way.if-j-eq0.is
+        ])
+        known.f16_to_f32-d.ensures.finite known.f16_to_f32-min.ensures.finite known.d1.is known.m1.is).rounds)
+
+pub dequantize_row_q4_k-returns-clause-rounded {𝓁} : dequantize_row_q4_k-returns-clause-rounded-goal {𝓁}
+dequantize_row_q4_k-returns-clause-rounded known =
+    subst (Each Rounds known.args.x.now) (sym known.end-y)
+      (filled_end known.loop-b.invariant.1 (omega only (known.requires.whole, known.nb.is, known.len.ensures.value, known.loop-b-test.is)))
+
+pub dequantize_row_q4_k-returns-clause-near {𝓁} : dequantize_row_q4_k-returns-clause-near-goal {𝓁}
+dequantize_row_q4_k-returns-clause-near known = λ i r at_r.
+    let x = known.args.x.now in
+    let inside = at_bound known.args.y.new i at_r in
+    let (h_fin, g_fin) = known.requires.finite (i / 256)
+      (omega only (inside, known.ranges.y-last_length, known.requires.whole, known.requires.blocks)) in
+    near_of_rounds x known.ranges.x-items i r h_fin g_fin (dequantize_row_q4_k-returns-clause-rounded known i r at_r)
+
+pub main-dequantize_row_q4_k-requires-clause-finite {𝓁} : main-dequantize_row_q4_k-requires-clause-finite-goal {𝓁}
+main-dequantize_row_q4_k-requires-clause-finite known = same_bytes 288 165 omega

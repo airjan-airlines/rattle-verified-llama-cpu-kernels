@@ -1,0 +1,43 @@
+-- The size of an f32, and what an operation gives when nothing overflows. Copied from `kernels/silu/proofs/Steps.antt`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use Prim.Native.Nat as N
+from RattleFloats.Ieee use Float, Format, binary32, down, fin, fits, inf, nan, up
+from RattleFloats.Proofs.FloatOps use Gives, Made, round_gives, val-zero
+from RattleFloats.Proofs.Fractions use //_le_iff
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite, val
+from RattleSep.Proofs.Floats use finite_bounds
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from reals.Rational.Rat use abs, computes, nat, ℚ, 𝟘, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra
+from reals.Solver.Order use abs-≤
+from std.Bool use Bool, false, true
+from std.Path use subst, sym
+
+pub Gives-of_Made : (f : Format) {r : Float} {x : ℚ} → Made f r x → Gives f r x
+Gives-of_Made f (s, a, c, C, is, e) =
+    subst (λ z. Gives f z _) (sym is) (subst (λ z. Gives f _ z) (sym e) (round_gives f s a c C))
+
+-- The size of a finite f32
+pub val_small : (x : Float) → T (fits binary32 x) → IsFinite x → abs (val x) ≤ nat (2 ^ 128)
+unfolding val
+val_small (fin s zero e) held _ = zero_case s e
+  where
+    zero_case : (s : Bool) (e : _) → abs (val (fin s 0 e)) ≤ nat (2 ^ 128)
+    zero_case s e =
+        subst (λ z. abs z ≤ nat (2 ^ 128)) (sym (val-zero s e))
+          unfold computes in tt
+val_small (fin s (suc m) e) held _ =
+    let (_, _, small) = finite_bounds binary32 s m e held in
+    let size : N.◌*◌ (suc m) (up e) // down e ≤ nat (2 ^ 128) =
+      (//_le_iff _ _ (2 ^ 128) 1 (down_pos e) omega).1 (omega only small) in
+    go s _ (//_nonneg _ _) size
+  where
+    go : (s : Bool) (q : ℚ) → 𝟘 ≤ q → q ≤ nat (2 ^ 128) → abs (RattleFloats.Value.signed s q) ≤ nat (2 ^ 128)
+    go false q h k = abs-≤ ℚ_algebra _ _ k (lin (h & k) (reify atom) unfold follows in tt)
+    go true q h k =
+        abs-≤ ℚ_algebra _ _ (lin (h & k) (reify atom) unfold follows in tt)
+          (lin (h & k) (reify atom) unfold follows in tt)
+val_small (inf _) _ never = absurd never
+val_small (nan _ _ _) _ never = absurd never

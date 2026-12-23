@@ -1,0 +1,29 @@
+#!/bin/bash
+# rr LABEL DIR [rattle-run args]...
+# Runs rattle-run in the QEMU container, with DIR mounted read-only at /src and no network. At most RR_SLOTS
+# (default 4) run at once over all agents, since Docker has 7.6 GB; others wait. Each is capped at RR_MEM.
+# "rr dev KERNELS NAME [--only PREFIX]" is the fast trial with a cache kept between runs: no verdict.
+# OUT=folder also mounts that folder, writable, at /out.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); label=$1; dir=$(cd "$2" && pwd); shift 2
+slots=$here/.slots; mkdir -p "$slots"; mine=
+while [ -z "$mine" ]; do
+  for i in $(seq 1 "${RR_SLOTS:-4}"); do
+    s=$slots/$i
+    if mkdir "$s" 2>/dev/null; then echo $$ > "$s/pid"; mine=$s; break; fi
+    p=$(cat "$s/pid" 2>/dev/null || true)
+    # A slot whose owner died is freed by renaming, which only one waiter can win.
+    if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then mv "$s" "$slots/dead.$$.$i" 2>/dev/null && rm -r "$slots/dead.$$.$i"; fi
+  done
+  [ -n "$mine" ] || sleep 2
+done
+name=rr-$$
+trap 'rm -r "$mine"' EXIT
+trap 'docker kill $name >/dev/null 2>&1; exit 130' INT TERM
+mounts=(-v "$here/smoke.sh:/smoke.sh:ro" -v "$dir:/src:ro")
+[ -z "${OUT:-}" ] || mounts+=(-v "$(cd "$OUT" && pwd):/out")
+if [ "$label" = dev ]; then
+  mounts+=(-v "$here/dev-inner.sh:/dev-inner.sh:ro" -v "rr-cache-$1:/cache"); cmd=(bash /dev-inner.sh "$@")
+else cmd=(bash /smoke.sh "$label" "$@"); fi
+docker run --rm -i --name $name --network none --memory "${RR_MEM:-2g}" --memory-swap "${RR_MEM:-2g}" "${mounts[@]}" rattle-qemu "${cmd[@]}" &
+wait $!

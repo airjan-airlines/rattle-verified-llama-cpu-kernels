@@ -1,0 +1,13 @@
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn max(x: u8, y: u8) -> u8
+    ensures { result ≡ specs.larger x y }
+{
+    if x < y { x } else { y }
+}
+
+#[total]
+fn main() {
+    let _top = max(3, 7);
+}

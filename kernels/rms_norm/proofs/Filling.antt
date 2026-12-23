@@ -1,0 +1,52 @@
+-- A loop that fills a slice from the front: `y[i] = ..; i += 1`. Any elementwise kernel may copy it.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other
+from native.List use get_elem?, length, set
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use some
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+-- Each of the first n elements has what P says at its index.
+abbrev pub Filled {κ} : {A : Type 0} (P : ℕ → A → Type κ) → ℕ → List A → Type κ
+Filled P n ys = (j : ℕ) (v : _) → j < n → get_elem? ys j ≡ some v → P j v
+
+pub none_filled {κ} : {A : Type 0} (P : ℕ → A → Type κ) (ys : List A) → Filled P 0 ys
+none_filled P ys j v never _ = absurd (omega only never)
+
+pub filled_next {κ} : {A : Type 0} (P : ℕ → A → Type κ) (ys : List A) (i : ℕ) (v : A)
+    → Filled P i ys
+    → P i v
+    → Filled P (i + 1) (set ys i v)
+filled_next P ys i v before this j w inside at = elim (at_set ys i j v at) [
+  | inl (here, is) ↦ subst (λ j. P j w) (sym here) (subst (P i) (sym is) this)
+  | inr (other, there) ↦ before j w (omega only (inside, other)) there
+]
+
+pub all_filled {κ} : {A : Type 0} (P : ℕ → A → Type κ) (ys : List A) (n : ℕ)
+    → length ys ≤ n
+    → Filled P n ys
+    → (j : ℕ) (v : A) → get_elem? ys j ≡ some v
+    → P j v
+all_filled P ys n enough filled j v at = filled j v (omega only (enough, at_bound ys j at)) at
+
+-- An index holds one value.
+pub same_element : {A : Type 0} (xs : List A) (i : ℕ) (a b : A)
+    → get_elem? xs i ≡ some a
+    → get_elem? xs i ≡ some b
+    → a ≡ b
+same_element xs i a b p q = cc
+
+pub at_end_of : (i n : ℕ) → i ≤ n → n ≤ i → i ≡ n
+at_end_of i n h k = omega only (h, k)
+
+-- In place, nothing has changed yet from index i on.
+abbrev pub Untouched : {A : Type 0} → ℕ → (before now : List A) → Type 0
+Untouched i before now = (j : ℕ) → i ≤ j → get_elem? now j ≡ get_elem? before j
+
+pub untouched_next : {A : Type 0} (i : ℕ) (before now : List A) (v : A)
+    → Untouched i before now
+    → Untouched (i + 1) before (set now i v)
+untouched_next i before now v same j past =
+    let other : j ≢ i = λ e. omega only (e, past) in
+    at_set_other now i j v other ∙ same j (omega only past)

@@ -1,0 +1,94 @@
+-- This kernel's block and the bytes that `kernels/dequantize_q6_k` reads stand for the same 256 numbers.
+-- No goal rests on this file.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.vec_dot_q6_k.crate.proofs.Half use value
+use Rattle.vec_dot_q6_k.crate.proofs.Q6K as Q
+from Rattle.vec_dot_q6_k.crate.proofs.Q6K use byte, d, number, signed_byte
+from Rattle.vec_dot_q6_k.specs use quant, rational, weight
+from Rattle.vec_dot_q6_k.types use BlockQ6K
+from RattleFloats.Value use HasVal
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use ltb
+from native.List use get_or, get_or-append, get_or-append_right, length
+from reals.Rational.Rat use nat, ◌*◌, ◌+◌ as ◌+ℚ◌, ◌-◌
+from reals.Rational.RatLaws use nat-add
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌, map
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The struct b holds the parts of the 210 bytes at `at` in the row x, and its d is the value of the half there.
+pub record Holds (x : List ℕ) (at : ℕ) (b : BlockQ6K) : Type 0 where
+  pub ql : (k : ℕ) → k < 128 → get_or b.ql k 0 ≡ byte x at k
+  pub qh : (k : ℕ) → k < 64 → get_or b.qh k 0 ≡ byte x at (128 + k)
+  pub scales : (k : ℕ) → k < 16 → rational (get_or b.scales k (pos 0)) ≡ signed_byte (byte x at (192 + k))
+  pub d : HasVal b.d (value (d x at))
+
+pub same_quant : (x : List ℕ) (at : ℕ) (b : BlockQ6K) → Holds x at b → (k : ℕ) → k < 256
+    → quant b.ql b.qh k ≡ Q.quant x at k
+same_quant x at b h k few =
+    ap₂ (λ (v w : ℕ). cond (ltb (k % 128) 64) (v % 16) (v / 16) + w / 4 ^ (k % 128 / 32) % 4 N.* 16)
+      (h.ql (k / 128 N.* 64 + k % 64) omega) (h.qh (k / 128 N.* 32 + k % 32) omega)
+
+pub same_number : (x : List ℕ) (at : ℕ) (b : BlockQ6K) → Holds x at b → (k : ℕ) → k < 256 → weight b k ≡ number x at k
+same_number x at b h k few =
+    (λ i. h.d.1 i * h.scales (k / 16) omega i * (nat (same_quant x at b h k few i) - nat 32))
+
+-- ---- `Holds` can be met: every struct of the right lengths, with a decoded half as its d, is what some 210 bytes hold.
+
+-- Two's complement
+pub to_byte : ℤ → ℕ
+to_byte (pos n) = n
+to_byte (negsuc n) = 255 N.- n
+
+abbrev pub FitsByte : ℤ → Type 0
+FitsByte (pos n) = n < 128
+FitsByte (negsuc n) = n < 128
+
+byte_back : (z : ℤ) → FitsByte z → rational z ≡ signed_byte (to_byte z)
+unfolding to_byte
+byte_back (pos n) few = let test : ltb n 128 ≡ true = grind_qf only few in rw test refl
+byte_back (negsuc n) few =
+    let test : ltb (255 N.- n) 128 ≡ false = grind_qf only few in
+    let sum : nat (255 N.- n) +ℚ nat (suc n) ≡ nat 256 = sym (nat-add (255 N.- n) (suc n)) ∙ ap nat (omega only few) in
+    rw test (lin (sum & sum) (reify atom) unfold follows in tt)
+
+bytes_back : (l : List ℤ) → ((k : ℕ) → FitsByte (get_or l k (pos 0))) → (k : ℕ)
+    → rational (get_or l k (pos 0)) ≡ signed_byte (get_or (map to_byte l) k 0)
+bytes_back [] _ k = refl
+bytes_back (z ∷ l) h zero = byte_back z (h 0)
+bytes_back (z ∷ l) h (suc k) = bytes_back l (λ j. h (suc j)) k
+
+pub bytes_of : BlockQ6K → ℕ → List ℕ
+bytes_of b h = b.ql ++ (b.qh ++ (map to_byte b.scales ++ [ h % 256, h / 256 ]))
+
+length-map : (l : List ℤ) → length (map to_byte l) ≡ length l
+length-map [] = refl
+length-map (z ∷ l) = omega (length-map l)
+
+pub some_bytes : (b : BlockQ6K) (h : ℕ) → length b.ql ≡ 128 → length b.qh ≡ 64 → length b.scales ≡ 16
+    → ((k : ℕ) → FitsByte (get_or b.scales k (pos 0))) → HasVal b.d (value h) → Holds (bytes_of b h) 0 b
+unfolding bytes_of
+some_bytes b h ql_size qh_size s_size fit is =
+    let s = map to_byte b.scales in
+    let end = [ h % 256, h / 256 ] in
+    let size = length-map b.scales in
+    let second : (k n : ℕ) → n ≡ 128 + k → get_or (b.ql ++ (b.qh ++ (s ++ end))) n 0 ≡ get_or (b.qh ++ (s ++ end)) k 0 =
+      λ k n e. get_or-append_right b.ql _ 0 n (omega only (ql_size, e)) ∙ ap (λ m. get_or (b.qh ++ (s ++ end)) m 0) (omega only (ql_size, e)) in
+    let third : (k n : ℕ) → n ≡ 64 + k → get_or (b.qh ++ (s ++ end)) n 0 ≡ get_or (s ++ end) k 0 =
+      λ k n e. get_or-append_right b.qh _ 0 n (omega only (qh_size, e)) ∙ ap (λ m. get_or (s ++ end) m 0) (omega only (qh_size, e)) in
+    let last : (k n : ℕ) → n ≡ 16 + k → get_or (s ++ end) n 0 ≡ get_or end k 0 =
+      λ k n e. get_or-append_right s end 0 n (omega only (size, s_size, e)) ∙ ap (λ m. get_or end m 0) (omega only (size, s_size, e)) in
+    let all = b.ql ++ (b.qh ++ (s ++ end)) in
+    let start : (n : ℕ) → byte all 0 n ≡ get_or all n 0 = λ n. ap (λ m. get_or all m 0) (let it : 0 + n ≡ n = omega in it) in
+    record {
+      ql = λ k few. sym (start k ∙ get_or-append b.ql _ 0 k (omega only (ql_size, few)));
+      qh = λ k few. sym (start (128 + k) ∙ second k (128 + k) refl ∙ get_or-append b.qh _ 0 k (omega only (qh_size, few)));
+      scales = λ k few. bytes_back b.scales fit k
+        ∙ ap signed_byte (sym (start (192 + k) ∙ second (64 + k) (192 + k) omega ∙ third k (64 + k) refl
+          ∙ get_or-append s end 0 k (omega only (size, s_size, few))));
+      d = subst (λ n. HasVal b.d (value n))
+        (sym (ap₂ (λ (u w : ℕ). u + 256 N.* w) (start 208 ∙ second 80 208 omega ∙ third 16 80 omega ∙ last 0 16 omega)
+          (start 209 ∙ second 81 209 omega ∙ third 17 81 omega ∙ last 1 17 omega) ∙ omega)) is;
+    }

@@ -1,0 +1,259 @@
+-- From the dot product with the quantized activations to the one with the activations themselves. Names no format.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.mul_row.crate.proofs.D4.Dots use total-groups
+from Rattle.mul_row.crate.proofs.Q8.Loops use of_drop, of_take, some_inj
+from Rattle.mul_row.crate.proofs.Q8.Math use down, nonneg, of_eq, size-mul, up
+from Rattle.mul_row.crate.proofs.Q8.Sums use sum-next
+from Rattle.mul_row.specs use IsNearDecoded, IsNearDot, IsSized, decoded, dot, float_at, largest, peak, quantization, slip
+from Rattle.mul_row.specs.Dot4 use HasSums, IsActivations, IsAtMost, gamma, rational, total
+use Rattle.mul_row.specs.Dot4 as D
+use Rattle.mul_row.specs.Quantize as S
+from Rattle.mul_row.specs.Quantize use AreQuantized, AreSums, At, IsQuantized, bound, int
+from Rattle.mul_row.types use BlockQ8K
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from RattleIeee.Float use Float, fin
+from RattleIntegers.Integer use negsuc, pos, ℤ, ◌+ℤ◌
+from native.List use drop, get_or, length, set, take
+from native.Rat use max
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use max-eq_left, max-eq_right, //_nonneg, ≤_trans, ℚ_algebra
+use reals.Rational.RatLaws as QL
+use reals.Solver.Order as Ord
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists
+
+pub at_or : {A : Type 0} (l : List A) (i : ℕ) (d x : A) → At l i x → get_or l i d ≡ x
+at_or [] i d x e = grind
+at_or (y ∷ l) zero d x e = some_inj e
+at_or (y ∷ l) (suc i) d x e = at_or l i d x e
+
+pub in_drop : {A : Type 0} (l : List A) (n k : ℕ) (v : A) → At l (n N.+ k) v → At (drop n l) k v
+in_drop l zero k v e = subst (λ i. At l i v) {x = 0 N.+ k} {y = k} omega e
+in_drop [] (suc n) k v e = absurd (grind_qf only e)
+in_drop (x ∷ l) (suc n) k v e = in_drop l n k v (subst (λ i. At (x ∷ l) i v) {x = suc n N.+ k} {y = suc (n N.+ k)} omega e)
+
+pub in_take : {A : Type 0} (l : List A) (n k : ℕ) (v : A) → N.◌<◌ k n → At l k v → At (take n l) k v
+in_take l zero k v h e = absurd omega
+in_take [] (suc n) k v h e = e
+in_take (x ∷ l) (suc n) zero v h e = e
+in_take (x ∷ l) (suc n) (suc k) v h e = in_take l n k v omega e
+
+pub take_bound : {A : Type 0} (l : List A) (n k : ℕ) (v : A) → At (take n l) k v → N.◌<◌ k n
+take_bound l zero k v e = absurd (grind_qf only e)
+take_bound [] (suc n) k v e = absurd (grind_qf only e)
+take_bound (x ∷ l) (suc n) zero v e = omega
+take_bound (x ∷ l) (suc n) (suc k) v e = let it = take_bound l n k v e in omega
+
+-- One more item of an array that is filled from the front, where g says what an item stands for
+pub fill : {A B : Type 0} (g : A → B) (d : A) (f : ℕ → B) (a : List A) (i : ℕ) (v : A) → N.◌<◌ i (length a) → g v ≡ f i
+    → ((j : ℕ) → N.◌<◌ j i → g (get_or a j d) ≡ f j)
+    → (j : ℕ) → N.◌<◌ j (i N.+ 1) → g (get_or (set a i v) j d) ≡ f j
+fill g d f [] i v inside is before j h = absurd omega
+fill g d f (x ∷ a) zero v inside is before zero h = is
+fill g d f (x ∷ a) zero v inside is before (suc j) h = absurd omega
+fill g d f (x ∷ a) (suc i) v inside is before zero h = before 0 omega
+fill g d f (x ∷ a) (suc i) v inside is before (suc j) h = fill g d (λ j. f (suc j)) a i v omega is (λ j l. before (suc j) omega) j omega
+
+-- ---- Sums
+
+pub total-mono : (f g : ℕ → ℚ) (n : ℕ) → ((i : ℕ) → N.◌<◌ i n → f i ≤ g i) → total f n ≤ total g n
+total-mono f g zero h = Ord.≤_refl ℚ_algebra 𝟘
+total-mono f g (suc n) h = Ord.add-le-add ℚ_algebra _ _ _ _ (total-mono f g n (λ i l. h i omega)) (h n omega)
+
+pub total-abs : (f : ℕ → ℚ) (n : ℕ) → abs (total f n) ≤ total (λ i. abs (f i)) n
+total-abs f zero = of_eq (Ord.abs_of_nonneg ℚ_algebra 𝟘 (Ord.≤_refl ℚ_algebra 𝟘))
+total-abs f (suc n) =
+    ≤_trans _ _ _ (Ord.abs-add ℚ_algebra _ _) (Ord.add-le-add ℚ_algebra _ _ _ _ (total-abs f n) (Ord.≤_refl ℚ_algebra _))
+
+pub total-minus : (f g : ℕ → ℚ) (n : ℕ) → total f n - total g n ≡ total (λ i. f i - g i) n
+total-minus f g zero = ring (reify atom) unfold alike in tt
+total-minus f g (suc n) = shuffle _ _ _ _ ∙ ap (λ z. z + (f n - g n)) (total-minus f g n)
+  where
+    shuffle : (a b c d : ℚ) → a + b - (c + d) ≡ a - c + (b - d)
+    shuffle a b c d = ring (reify atom) unfold alike in tt
+
+pub total-plus : (f g : ℕ → ℚ) (n : ℕ) → total f n + total g n ≡ total (λ i. f i + g i) n
+total-plus f g zero = ring (reify atom) unfold alike in tt
+total-plus f g (suc n) = shuffle _ _ _ _ ∙ ap (λ z. z + (f n + g n)) (total-plus f g n)
+  where
+    shuffle : (a b c d : ℚ) → a + b + (c + d) ≡ a + c + (b + d)
+    shuffle a b c d = ring (reify atom) unfold alike in tt
+
+pub total-first : (f : ℕ → ℚ) (n : ℕ) → total f (suc n) ≡ f 0 + total (λ i. f (suc i)) n
+total-first f zero = ring (reify atom) unfold alike in tt
+total-first f (suc n) = ap (λ z. z + f (suc n)) (total-first f n) ∙ ring (reify atom) unfold alike in tt
+
+-- A sum over 256 n numbers, block by block
+pub by_block : (f : ℕ → ℚ) (n : ℕ) → total f (256 N.* n) ≡ total (λ b. total (λ k. f (256 N.* b N.+ k)) 256) n
+by_block f n = total-groups f 256 n
+
+-- ---- The largest of a block
+
+larger : (a b : ℚ) → (a ≤ max a b) × (b ≤ max a b)
+larger a b = elim (QL.≤_dec a b) [
+  | inl h ↦ let e = max-eq_right a b h in (≤_trans _ _ _ h (of_eq (sym e)), of_eq (sym e))
+  | inr n ↦ let h = QL.total a b n in let e = max-eq_left a b h in (of_eq (sym e), ≤_trans _ _ _ h (of_eq (sym e)))
+]
+
+pub under_largest : (f : ℕ → ℚ) (n k : ℕ) → N.◌<◌ k n → f k ≤ largest f n
+under_largest f zero k h = absurd omega
+under_largest f (suc n) k h = go (under_largest f n k) omega
+  where
+    go : (N.◌<◌ k n → f k ≤ largest f n) → (N.◌<◌ k n) ⊎ (k ≡ n) → f k ≤ max (largest f n) (f n)
+    go before (inl l) = ≤_trans _ _ _ (before l) (larger _ _).0
+    go before (inr e) = subst (λ j. f j ≤ max (largest f n) (f n)) (sym e) (larger _ _).1
+
+pub under_peak : (x : List Float) (b k : ℕ) (v : Float) → N.◌<◌ k 256 → At x (256 N.* b N.+ k) v → abs (val v) ≤ peak x b
+unfolding peak
+under_peak x b k v h at =
+    subst (λ z. abs (val z) ≤ largest (λ k. abs (float_at x (256 N.* b N.+ k))) 256) (at_or x _ _ v at)
+      (under_largest (λ k. abs (float_at x (256 N.* b N.+ k))) 256 k h)
+
+pub peak_nonneg : (x : List Float) (b : ℕ) → 𝟘 ≤ peak x b
+unfolding peak
+peak_nonneg x b = ≤_trans _ _ _ (nonneg _) (under_largest (λ k. abs (float_at x (256 N.* b N.+ k))) 256 0 omega)
+
+pub slip_nonneg : (x : List Float) (i : ℕ) → 𝟘 ≤ slip x i
+slip_nonneg x i = lin (peak_nonneg x (i N./ 256) & //_nonneg 0 1) (reify atom) unfold follows in tt
+
+-- ---- One activation
+
+pub same_int : (q : ℤ) → int q ≡ rational q
+same_int (pos n) = refl
+same_int (negsuc n) = refl
+
+-- |d| is at most (1 + 2^-21) / 127 of the largest.
+pub scale_size : (d p : ℚ) → abs (nat 127 * d + p) ≤ 1 // (2 ^ 21) * abs p → nat 127 * abs d ≤ (𝟙 + 1 // (2 ^ 21)) * abs p
+scale_size d p h =
+    let top : abs (nat 127 * d) ≤ (𝟙 + 1 // (2 ^ 21)) * abs p =
+      Ord.abs-≤ ℚ_algebra _ _
+        (lin (up (nat 127 * d + p) & h & down p) (reify atom) unfold follows in tt)
+        (lin (down (nat 127 * d + p) & h & up p) (reify atom) unfold follows in tt) in
+    ≤_trans _ _ _ (of_eq (ap (λ z. z * abs d) (sym (Ord.abs_of_nonneg ℚ_algebra (nat 127) (//_nonneg 127 1))) ∙ sym (size-mul (nat 127) d))) top
+
+zero_is : (d : Float) → d ≡ fin false 0 (pos 0) → val d ≡ 𝟘
+unfolding val
+zero_is d e = ap val e ∙ ring (reify atom) unfold alike in tt
+
+mod _ (x : List Float) (b : ℕ) where
+  abbrev part : List Float
+  part = take 256 (drop (256 N.* b) x)
+
+  pub there : (k : ℕ) (v : Float) → At part k v → At x (256 N.* b N.+ k) v
+  there k v at = of_drop _ x k v (of_take 256 _ k v at)
+
+  pub one : (d : Float) (qs bsums : List ℤ) (k : ℕ) (v : Float) (q : ℤ)
+      → IsQuantized part d qs bsums → N.◌<◌ k 256 → At x (256 N.* b N.+ k) v → At qs k q
+      → abs (val d * rational q - val v) ≤ peak x b * (1 // 254 * (𝟙 + 1 // (2 ^ 13))) + 127 // (2 ^ 128)
+  one d qs bsums k v q (_, _, _, _, _, way) few at_x at_q =
+      let here : At part k v = in_take _ 256 k v few (in_drop x _ k v at_x) in
+      let big = peak_nonneg x b in
+      elim way [
+        | inl it ↦
+            let e : val d * rational q - val v ≡ neg (val v) = ap (λ z. z * rational q - val v) (zero_is d it.no_scale) ∙ ring (reify atom) unfold alike in tt in
+            let small : abs (val d * rational q - val v) ≤ 127 // (2 ^ 128) =
+              ≤_trans _ _ _ (of_eq (ap abs e ∙ Ord.abs-neg ℚ_algebra (val v))) (it.all_tiny k v here) in
+            lin (small & big) (reify atom) unfold follows in tt
+        | inr (j, p, it) ↦
+            let near : abs (val d * rational q - val v) ≤ bound * abs (val d) =
+              subst (λ z. abs (val d * z - val v) ≤ bound * abs (val d)) (same_int q) (it.decodes k v q here at_q) in
+            let top : abs (val p) ≤ peak x b = under_peak x b j p (take_bound _ 256 j p it.first.0) (there j p it.first.0) in
+            lin (near & scale_size (val d) (val p) it.scale & top & big & //_nonneg 1 1) (reify atom) unfold follows in tt
+      ]
+
+  -- The scale is small enough for the dot product.
+  pub scale_fits : (d : Float) (qs bsums : List ℤ) → IsSized x → IsQuantized part d qs bsums → IsAtMost 64 d
+  scale_fits d qs bsums sized (fine, _, _, _, _, way) = (fine, elim way [
+    | inl it ↦ ≤_trans _ _ _ (of_eq (ap abs (zero_is d it.no_scale) ∙ Ord.abs_of_nonneg ℚ_algebra 𝟘 (Ord.≤_refl ℚ_algebra 𝟘))) (//_nonneg _ 1)
+    | inr (j, p, it) ↦
+        lin (scale_size (val d) (val p) it.scale & (sized _ p (there j p it.first.0)).1) (reify atom) unfold follows in tt
+  ])
+
+-- ---- `bsums`
+
+so_far : (qs : List ℤ) (j k : ℕ) → N.◌≤◌ k 16 → N.◌≤◌ (16 N.* j N.+ 16) (length qs)
+    → D.sum (λ k. get_or qs (16 N.* j N.+ k) (pos 0)) k ≡ S.sum (take k (drop (16 N.* j) qs))
+so_far qs j zero h l = refl
+so_far qs j (suc k) h l =
+    let (q, at) = has_some qs (16 N.* j N.+ k) omega in
+    (λ i. so_far qs j k omega l i +ℤ at_or qs _ (pos 0) q at i)
+    ∙ sym (sum-next (drop (16 N.* j) qs) k q (in_drop qs _ k q at))
+
+pub sums_hold : (y : BlockQ8K) → length y.qs ≡ 256 → AreSums y.qs y.bsums → HasSums y
+sums_hold y l sums j few =
+    at_or y.bsums j (pos 0) _ (sums j few) ∙ sym (so_far y.qs j 16 omega omega)
+
+pub activations_fit : (x : List Float) (ys : List BlockQ8K) → IsSized x → AreQuantized x ys → D.Each IsActivations ys
+activations_fit x ys sized all b y at =
+    let it = all b y at in (scale_fits x b y.d y.qs y.bsums sized it, sums_hold y it.1 it.4)
+
+-- ---- All activations
+
+pub decoded_at : (ys : List BlockQ8K) (b k : ℕ) (y : BlockQ8K) → N.◌<◌ k 256 → At ys b y
+    → decoded ys (256 N.* b N.+ k) ≡ D.activation y k
+decoded_at ys b k y few at =
+    let b_is : (256 N.* b N.+ k) N./ 256 ≡ b = omega only few in
+    let k_is : (256 N.* b N.+ k) % 256 ≡ k = omega only few in
+    let y_is = ap (λ (n : ℕ). get_or ys n (record { d = fin false 0 (pos 0); qs = []; bsums = [] })) b_is ∙ at_or ys b _ y at in
+    λ i. val (y_is i).d * rational (get_or (y_is i).qs (k_is i) (pos 0))
+
+pub each_near : (x : List Float) (ys : List BlockQ8K) → length x ≡ 256 N.* length ys → AreQuantized x ys
+    → (i : ℕ) → N.◌<◌ i (length x) → abs (decoded ys i - float_at x i) ≤ slip x i
+each_near x ys size all i h =
+    let split : 256 N.* (i N./ 256) N.+ i % 256 ≡ i = omega in
+    let (y, at_y) = has_some ys (i N./ 256) (omega only (size, h)) in
+    let (v, at_v) = has_some x i h in
+    let it = all (i N./ 256) y at_y in
+    let (q, at_q) = has_some y.qs (i % 256) (omega only it.1) in
+    let near = one x (i N./ 256) y.d y.qs y.bsums (i % 256) v q it omega (subst (λ n. At x n v) (sym split) at_v) at_q in
+    let left : decoded ys i ≡ val y.d * rational q =
+      ap (decoded ys) (sym split) ∙ decoded_at ys (i N./ 256) (i % 256) y omega at_y ∙ ap (λ z. val y.d * rational z) (at_or y.qs _ (pos 0) q at_q) in
+    subst (λ z. abs z ≤ slip x i) (λ j. sym left j - ap val (sym (at_or x i (fin false 0 (pos 0)) v at_v)) j) near
+
+-- ---- The whole: from the first stage to the contract
+
+pub gamma_nonneg : (k : ℕ) → 𝟘 ≤ gamma k
+gamma_nonneg k = //_nonneg _ _
+
+pub joined : (k : ℕ) (under : ℕ → ℚ) (weight mass : ℕ → ℚ) (x : List Float) (ys : List BlockQ8K) (r : Float)
+    → ((i : ℕ) → 𝟘 ≤ mass i)
+    → length x ≡ 256 N.* length ys → AreQuantized x ys
+    → IsNearDecoded k under weight mass ys r → IsNearDot k under weight mass x r
+joined k under weight mass x ys r M size all (fine, near) =
+    let n_is : length x N./ 256 ≡ length ys = omega only size in
+    let a = decoded ys in
+    let near' : abs (val r - total (λ i. weight i * a i) (length x))
+        ≤ gamma (length x N./ 256 N.+ k) * total (λ i. mass i * abs (a i)) (length x) + under (length x N./ 256) =
+      subst (λ (n : ℕ). abs (val r - total (λ i. weight i * a i) (length x)) ≤ gamma (n N.+ k) * total (λ i. mass i * abs (a i)) (length x) + under n) (sym n_is)
+        (subst (λ (m : ℕ). abs (val r - total (λ i. weight i * a i) m) ≤ gamma (length ys N.+ k) * total (λ i. mass i * abs (a i)) m + under (length ys)) (sym size) near) in
+    let each = each_near x ys size all in
+    let lost : abs (total (λ i. weight i * a i) (length x) - dot weight x) ≤ quantization weight x =
+      ≤_trans _ _ _ (of_eq (ap abs (total-minus (λ i. weight i * a i) (λ i. weight i * float_at x i) (length x))))
+        (≤_trans _ _ _ (total-abs _ (length x))
+          (total-mono _ (λ i. abs (weight i) * slip x i) (length x) λ i h.
+            ≤_trans _ _ _ (of_eq (ap abs (factor (weight i) (a i) (float_at x i)) ∙ size-mul (weight i) (a i - float_at x i)))
+              (lin (nonneg (weight i) ✕ each i h) (reify atom) unfold follows in tt))) in
+    let heavier : total (λ i. mass i * abs (a i)) (length x) ≤ total (λ i. mass i * (abs (float_at x i) + slip x i)) (length x) =
+      total-mono _ _ (length x) λ i h.
+        let top : abs (a i) ≤ abs (float_at x i) + slip x i =
+          ≤_trans _ _ _ (of_eq (ap abs (apart (a i) (float_at x i))))
+            (≤_trans _ _ _ (Ord.abs-add ℚ_algebra _ _) (lin (each i h) (reify atom) unfold follows in tt)) in
+        lin (M i ✕ top) (reify atom) unfold follows in tt in
+    (fine,
+      ≤_trans _ _ _ (of_eq (ap abs (apart' (val r) (total (λ i. weight i * a i) (length x)) (dot weight x))))
+        (≤_trans _ _ _ (Ord.abs-add ℚ_algebra _ _)
+          (lin (near' & lost & gamma_nonneg (length x N./ 256 N.+ k) ✕ heavier) (reify atom) unfold follows in tt)))
+  where
+    factor : (w a b : ℚ) → w * a - w * b ≡ w * (a - b)
+    factor w a b = ring (reify atom) unfold alike in tt
+    apart : (a b : ℚ) → a ≡ b + (a - b)
+    apart a b = ring (reify atom) unfold alike in tt
+    apart' : (r s t : ℚ) → r - t ≡ r - s + (s - t)
+    apart' r s t = ring (reify atom) unfold alike in tt

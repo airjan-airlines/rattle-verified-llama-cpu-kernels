@@ -1,0 +1,223 @@
+-- What each float operation gives: a finite result, and its value as `fl` of the exact one. Other kernels may copy it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use Prim.Native.Nat as N
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, Format, binary32, binary64, down, fin, fits, inf, nan, round, up, with_sign
+from RattleFloats.Proofs.Bounds use finite_between, true_of_T
+from RattleFloats.Proofs.Exact use fl-val
+from RattleFloats.Proofs.FloatOps use
+    Gives, InRange, Made, abs_val, add_made, div_val, neg_val, round_gives, rounded_made,
+    val-zero
+from RattleFloats.Proofs.Fractions use //_le_iff
+from RattleFloats.Proofs.Results use round_rat-of_Made
+from RattleFloats.Proofs.RoundRat use
+    fl-nat, neg_of_negative, round_rat-val, round_rat_mono, round_rat_of_negative
+from RattleFloats.Proofs.Rounding use abs-fl, fl_mono
+from RattleFloats.Rounds use round_rat
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T, pow_pos
+from RattleIntegers.Integer use pos, ℤ
+from RattleFloats.Value use HasVal, IsFinite, fl, largest, val
+from RattleSep.Proofs.Floats use finite_bounds
+from RattleSep.Proofs.Ieee.Class use is_infinite
+from RattleSep.Proofs.Ieee.Nan use is_nan-add
+from RattleSep.Proofs.Ieee.Fits use down_pos, fits_widens, with_sign-fits
+from native.Rat use mul-inv_of_pos
+from reals.Rational.Rat use
+    abs, computes, inv, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌//◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra, ≤_antisymm, ≤_dec, ≤_trans
+from reals.Solver.Order use abs-≤, abs_nonneg, abs_of_nonneg, mul_cancel, neg-≤-abs, ≤-abs
+from std.Bool use Bool, false, false≢true, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub Gives-of_Made : (f : Format) {r : Float} {x : ℚ} → Made f r x → Gives f r x
+Gives-of_Made f (s, a, c, C, is, e) =
+    subst (λ z. Gives f z _) (sym is) (subst (λ z. Gives f _ z) (sym e) (round_gives f s a c C))
+
+-- The size of a finite f32
+pub val_small : (x : Float) → T (fits binary32 x) → IsFinite x → abs (val x) ≤ nat (2 ^ 128)
+unfolding val
+val_small (fin s zero e) held _ = zero_case s e
+  where
+    zero_case : (s : Bool) (e : _) → abs (val (fin s 0 e)) ≤ nat (2 ^ 128)
+    zero_case s e =
+        subst (λ z. abs z ≤ nat (2 ^ 128)) (sym (val-zero s e))
+          unfold computes in tt
+val_small (fin s (suc m) e) held _ =
+    let (_, _, small) = finite_bounds binary32 s m e held in
+    let size : N.◌*◌ (suc m) (up e) // down e ≤ nat (2 ^ 128) =
+      (//_le_iff _ _ (2 ^ 128) 1 (down_pos e) omega).1 (omega only small) in
+    go s _ (//_nonneg _ _) size
+  where
+    go : (s : Bool) (q : ℚ) → 𝟘 ≤ q → q ≤ nat (2 ^ 128) → abs (RattleFloats.Value.signed s q) ≤ nat (2 ^ 128)
+    go false q h k = abs-≤ ℚ_algebra _ _ k (lin (h & k) (reify atom) unfold follows in tt)
+    go true q h k =
+        abs-≤ ℚ_algebra _ _ (lin (h & k) (reify atom) unfold follows in tt)
+          (lin (h & k) (reify atom) unfold follows in tt)
+val_small (inf _) _ never = absurd never
+val_small (nan _ _ _) _ never = absurd never
+
+-- No number that is closer to 0 than a float of the format rounds to an infinity.
+finite_below : (x : Float) (q : ℚ)
+    → T (fits binary32 x)
+    → IsFinite x
+    → 𝟘 ≤ q
+    → q ≤ val x
+    → IsFinite (round_rat binary32 q)
+finite_below x q held finite nonneg below = elim (≤_dec (val x) 𝟘) [
+  | inl none ↦
+      let is : 𝟘 ≡ q = ≤_antisymm _ _ nonneg (≤_trans _ _ _ below none) in
+      subst (λ z. IsFinite (round_rat binary32 z)) is unfold round_rat computes in tt
+  | inr some ↦
+      let whole = round_rat-val binary32 x held some in
+      finite_between (round_rat binary32 𝟘) (round_rat binary32 (val x)) _
+        (unfold round_rat computes in tt) (subst IsFinite (sym whole) finite)
+        (true_of_T _ (round_rat_mono binary32 _ _ nonneg))
+        (true_of_T _ (round_rat_mono binary32 _ _ below))
+]
+
+pub finite_no_larger : (x : Float) (q : ℚ)
+    → T (fits binary32 x)
+    → IsFinite x
+    → abs q ≤ abs (val x)
+    → IsFinite (round_rat binary32 q)
+finite_no_larger x q held finite small =
+    let (own, value) = abs_val x finite in
+    let fine = with_sign-fits binary32 false x held in
+    elim (≤_dec 𝟘 q) [
+      | inl nonneg ↦
+          finite_below (with_sign false x) q fine own nonneg
+            (lin (≤-abs ℚ_algebra q & small & value) (reify atom) unfold follows in tt)
+      | inr negative ↦
+          let it =
+            finite_below (with_sign false x) (neg q) fine own (neg_of_negative q negative).0
+              (lin (neg-≤-abs ℚ_algebra q & small & value) (reify atom) unfold follows in tt) in
+          subst IsFinite (sym (round_rat_of_negative binary32 q negative)) (neg_val _ it).0
+    ]
+
+-- A result of f64 that is no larger than an f32 has a finite cast.
+pub narrowed_val : (x q : Float)
+    → T (fits binary32 x)
+    → IsFinite x
+    → IsFinite q
+    → abs (val q) ≤ abs (val x)
+    → HasVal (F.rounded binary32 q) (fl binary32 (val q))
+narrowed_val x q held finite own small =
+    let made = rounded_made binary32 q own in
+    let some = λ (n : ¬ (val q ≡ 𝟘)).
+      Gives-of_Made binary32 made (
+        inr
+          (subst IsFinite (sym (round_rat-of_Made binary32 _ _ made n))
+            (finite_no_larger x (val q) held finite small))) in
+    elim (≤_dec 𝟘 (val q)) [
+      | inl above ↦
+          elim (≤_dec (val q) 𝟘) [
+            | inl below ↦
+                Gives-of_Made binary32 made (
+                  inl
+                    (lin above (reify atom) unfold follows in tt,
+                      lin below (reify atom) unfold follows in tt))
+            | inr more ↦ some λ e. lin (more & e) (reify atom) unfold follows in tt
+          ]
+      | inr less ↦ some λ e. lin (less & e) (reify atom) unfold follows in tt
+    ]
+
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+one_val : val one ≡ 𝟙
+unfolding val computes
+one_val = refl
+
+-- d = 1 + p
+pub add_one : (p : Float)
+    → IsFinite p
+    → 𝟘 ≤ val p
+    → IsFinite (F.add binary64 one p) ⊎ val p ≤ nat (2 ^ 1000)
+    → HasVal (F.add binary64 one p) (fl binary64 (𝟙 + val p)) × 𝟙 ≤ val (F.add binary64 one p)
+add_one p finite nonneg allowed =
+    let made = subst (λ z. Made binary64 (F.add binary64 one p) (z + val p)) one_val (add_made binary64 one p tt finite) in
+    let ok : InRange binary64 (𝟙 + val p) ⊎ IsFinite (F.add binary64 one p) = elim allowed [
+      | inl it ↦ inr it
+      | inr small ↦
+          inl
+            (lin nonneg (reify atom) unfold follows in tt, lin small (reify atom) unfold follows in tt)
+    ] in
+    let (own, value) = Gives-of_Made binary64 made ok in
+    let least : 𝟙 ≤ fl binary64 (𝟙 + val p) =
+      subst (λ z. z ≤ fl binary64 (𝟙 + val p)) (fl-nat binary64 1 omega)
+        (fl_mono binary64 (nat 1) _ (lin nonneg (reify atom) unfold follows in tt)) in
+    ((own, value), subst (λ z. 𝟙 ≤ z) (sym value) least)
+
+-- z = x / d exactly, and q is z rounded. A divisor of at least 1 makes nothing larger.
+pub divided : (x d : Float)
+    → T (fits binary32 x)
+    → IsFinite x
+    → IsFinite d
+    → 𝟙 ≤ val d
+    → (z : ℚ) × (z * val d ≡ val x) × HasVal (F.div binary64 x d) (fl binary64 z)
+      × abs (val (F.div binary64 x d)) ≤ abs (val x)
+divided x d held finite own least =
+    let positive : 𝟘 < val d = lin least (reify atom) unfold follows in tt in
+    let some : ¬ (val d ≡ 𝟘) = λ e. lin (least & e) (reify atom) unfold follows in tt in
+    let z = val x / val d in
+    let is : z * val d ≡ val x = times (val x) (val d) (inv (val d)) (mul-inv_of_pos (val d) positive) in
+    let less : abs z ≤ abs (val x) =
+      no_more (val x) (val d) z _ is positive least (≤-abs ℚ_algebra (val x)) (neg-≤-abs ℚ_algebra (val x)) in
+    let size = val_small x held finite in
+    let range : InRange binary64 z =
+      (lin (less & size & neg-≤-abs ℚ_algebra z) (reify atom) unfold follows in tt,
+        lin (less & size & ≤-abs ℚ_algebra z) (reify atom) unfold follows in tt) in
+    let result = div_val binary64 x d finite own some range in
+    let kept : fl binary64 (abs (val x)) ≡ abs (val x) =
+      sym (abs-fl binary64 (val x)) ∙ ap abs (fl-val binary64 x (fits_widens x held) finite) in
+    let small : abs (fl binary64 z) ≤ abs (val x) =
+      subst (λ a. a ≤ abs (val x)) (sym (abs-fl binary64 z))
+        (subst (λ b. fl binary64 (abs z) ≤ b) kept (fl_mono binary64 _ _ less)) in
+    (z, is, result, subst (λ v. abs v ≤ abs (val x)) (sym result.1) small)
+  where
+    times : (x d i : ℚ) → d * i ≡ 𝟙 → x * i * d ≡ x
+    times x d i e = lin (multiple x e) (reify atom) unfold follows in tt
+
+    no_more : (x d z a : ℚ)
+        → z * d ≡ x
+        → 𝟘 < d
+        → 𝟙 ≤ d
+        → x ≤ a
+        → neg x ≤ a
+        → abs z ≤ a
+    no_more x d z a e p l h k =
+        let A : 𝟘 ≤ a = lin (h & k) (reify atom) unfold follows in tt in
+        abs-≤ ℚ_algebra _ _
+          (mul_cancel ℚ_algebra _ _ d p (lin (e & h & A ✕ l) (reify atom) unfold follows in tt))
+          (mul_cancel ℚ_algebra _ _ d p (lin (e & k & A ✕ l) (reify atom) unfold follows in tt))
+
+-- By an infinity, a quotient is 0.
+pub divided_by_huge : (x : Float) (s : Bool) → IsFinite x → HasVal (F.div binary64 x (inf s)) 𝟘
+divided_by_huge (fin t _ _) s _ = (tt, val-zero _ _)
+divided_by_huge (inf _) _ never = absurd never
+divided_by_huge (nan _ _ _) _ never = absurd never
+
+no_nan : (s : Bool) (m : ℕ) (e : ℤ) → F.is_nan (F.add binary64 one (fin s m e)) ≡ false
+unfolding is_infinite
+no_nan s m e = is_nan-add binary64 one (fin s m e)
+
+-- 1 + p is finite or an infinity, and no NaN.
+pub add_cases : (p : Float)
+    → IsFinite p
+    → IsFinite (F.add binary64 one p) ⊎ (s : Bool) × (F.add binary64 one p ≡ inf s)
+add_cases p finite = go _ refl (number p finite)
+  where
+    number : (p : Float) → IsFinite p → F.is_nan (F.add binary64 one p) ≡ false
+    number (fin s m e) _ = no_nan s m e
+    number (inf _) never = absurd never
+    number (nan _ _ _) never = absurd never
+
+    go : (d : Float)
+        → F.add binary64 one p ≡ d
+        → F.is_nan (F.add binary64 one p) ≡ false
+        → IsFinite (F.add binary64 one p) ⊎ (s : Bool) × (F.add binary64 one p ≡ inf s)
+    go (fin _ _ _) e _ = inl (subst IsFinite (sym e) tt)
+    go (inf s) e _ = inr (s, e)
+    go (nan _ _ _) e n = absurd (false≢true (sym n ∙ ap F.is_nan e))

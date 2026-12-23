@@ -1,0 +1,101 @@
+#![targets("x86_64-linux")]
+
+use std::simd::Simd;
+
+/// `block_q6_K`, with its half decoded.
+#[derive(Drop)]
+pub struct BlockQ6K {
+    pub ql: [u8; 128],
+    pub qh: [u8; 64],
+    pub scales: [i8; 16],
+    pub d: f32,
+}
+
+/// `block_q8_K`, without its `bsums`, which this kernel doesn't read.
+#[derive(Drop)]
+pub struct BlockQ8K {
+    pub d: f32,
+    pub qs: [i8; 256],
+}
+
+/// Entry i of llama.cpp's `aux8`, before its 32 is taken off.
+#[total]
+pub fn unpack(ql: &[u8; 128], qh: &[u8; 64], i: usize) -> u8
+    requires { i < 256 }
+    ensures value { result ≡ specs.quant ql.now qh.now i }
+    ensures small { result < 64 }
+{
+    let lows = ql[i / 128 * 64 + i % 64];
+    let highs = qh[i / 128 * 32 + i % 32];
+    let low = if i % 128 < 64 { lows & 15 } else { lows >> 4 };
+    let high = match i % 128 / 32 {
+        0 => highs & 3,
+        1 => (highs >> 2) & 3,
+        2 => (highs >> 4) & 3,
+        _ => (highs >> 6) & 3,
+    };
+    low | (high << 4)
+}
+
+/// The sum of llama.cpp's eight `aux32`.
+#[total]
+pub fn quants_sum(scales: &[i8; 16], ql: &[u8; 128], qh: &[u8; 64], q8: &[i8; 256]) -> i32
+    ensures value { result ≡ specs.quants_sum scales.now ql.now qh.now q8.now }
+    ensures small { specs.IsSmall result }
+{
+    let mut sum = 0i32;
+    let mut i = 0usize;
+    while i < 256 {
+        let q = unpack(ql, qh, i) as i32 - 32;
+        sum += scales[i / 16] as i32 * (q8[i] as i32 * q);
+        i += 1;
+    }
+    sum
+}
+
+/// C's `(float) s`. Rattle's own `s as f32` only takes a whole number that needs no rounding, and s may pass 2^24.
+#[total]
+pub fn nearest(s: i32) -> f32
+    ensures { result ≡ specs.nearest s }
+{
+    let [whole] = Simd::<i32, 1>::from_array([s]).cast::<f32>().to_array();
+    whole
+}
+
+/// One integer sum, scaled by a pair of blocks.
+#[total]
+pub fn product(d: f32, dy: f32, s: i32) -> f32
+    requires { specs.IsAtMost 16 d × specs.IsAtMost 64 dy × specs.IsSmall s }
+    ensures { specs.IsProduct d dy s result }
+{
+    d * dy * nearest(s)
+}
+
+/// `ggml_vec_dot_q6_K_q8_K_generic`, but with one integer sum for each block in place of eight.
+#[total]
+pub fn vec_dot(x: &[BlockQ6K], y: &[BlockQ8K]) -> f32
+    requires same_length { length x.now ≡ length y.now }
+    requires few { length x.now ≤ 65536 }
+    requires weights { specs.Each specs.IsWeights x.now }
+    requires activations { specs.Each specs.IsActivations y.now }
+    ensures { specs.IsDot x.now y.now result }
+{
+    let mut sums = 0.0f32;
+    let mut i = 0usize;
+    while i < x.len() {
+        let a = &x[i];
+        let b = &y[i];
+        let quants = quants_sum(&a.scales, &a.ql, &a.qh, &b.qs);
+        sums += product(a.d, b.d, quants);
+        i += 1;
+    }
+    sums
+}
+
+#[total]
+fn main() {
+    // The integer sum of this block is -2^27, the largest in size that there is.
+    let x = [BlockQ6K { ql: [0; 128], qh: [0; 64], scales: [-128; 16], d: -0.5 }];
+    let y = [BlockQ8K { d: 1.0, qs: [-128; 256] }];
+    let _dot = vec_dot(&x, &y);
+}

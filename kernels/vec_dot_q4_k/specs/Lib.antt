@@ -1,0 +1,134 @@
+-- What a q4_K block and a q8_K block hold, by ggml's format and not by the kernel's steps.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.vec_dot_q4_k.types use BlockQ4K, BlockQ8K
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary32
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌//◌, ◌≤◌ as ◌≤ℚ◌
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- f 0 + ... + f (n - 1)
+abbrev pub sum : (ℕ → ℤ) → ℕ → ℤ
+sum f zero = pos 0
+sum f (suc n) = sum f n +ℤ f n
+
+mod _ (packed : List ℕ) where
+  abbrev byte : ℕ → ℕ
+  byte i = get_or packed i 0
+
+  -- `get_scale_min_k4`: 6 bits for each of 8 scales and 8 mins, in 12 bytes. The low 6 bits of bytes 0 to 3
+  -- are the first scales, and of bytes 4 to 7 the first mins. For the last four, bytes 8 to 11 have the low
+  -- 4 bits (scale first, then min), and the top 2 bits come from bytes 0 to 3 and 4 to 7.
+  abbrev pub scale : ℕ → ℕ
+  scale j = cond (ltb j 4) (byte j % 64) (byte (j + 4) % 16 + byte (j - 4) / 64 * 16)
+
+  abbrev pub min_of : ℕ → ℕ
+  min_of j = cond (ltb j 4) (byte (j + 4) % 64) (byte (j + 4) / 16 + byte j / 64 * 16)
+
+-- Each 32 bytes hold 64 quants: first the low halves of all 32, and then the high halves.
+abbrev pub quant : List ℕ → ℕ → ℕ
+quant q4 i =
+    let byte = get_or q4 (i / 64 * 32 + i % 32) 0 in cond (ltb (i % 64) 32) (byte % 16) (byte / 16)
+
+-- The sum over i of scale(i / 32) * q4(i) * q8(i)
+abbrev pub quants_sum : List ℕ → List ℕ → List ℤ → ℤ
+quants_sum packed q4 q8 =
+    sum (λ i. pos (scale packed (i / 32)) *ℤ (pos (quant q4 i) *ℤ get_or q8 i (pos 0))) 256
+
+-- The sum over j of min(j / 2) * bsums(j)
+abbrev pub mins_sum : List ℕ → List ℤ → ℤ
+mins_sum packed bsums = sum (λ j. pos (min_of packed (j / 2)) *ℤ get_or bsums j (pos 0)) 16
+
+-- ---- The real number that a row's dot product stands for
+
+abbrev pub rational : ℤ → ℚ
+rational (pos n) = nat n
+rational (negsuc n) = neg (nat (suc n))
+
+abbrev pub total : (ℕ → ℚ) → ℕ → ℚ
+total f zero = 𝟘
+total f (suc n) = total f n +ℚ f n
+
+-- Element i of a block, as `dequantize_row_q4_K` has it, but exact: d * scale * quant - dmin * min
+abbrev pub weight : BlockQ4K → ℕ → ℚ
+weight x i =
+    val x.d *ℚ (nat (scale x.scales (i / 32)) *ℚ nat (quant x.qs i))
+    -ℚ val x.dmin *ℚ nat (min_of x.scales (i / 32))
+
+abbrev pub activation : BlockQ8K → ℕ → ℚ
+activation y i = val y.d *ℚ rational (get_or y.qs i (pos 0))
+
+abbrev pub block_dot : BlockQ4K → BlockQ8K → ℚ
+block_dot x y = total (λ i. weight x i *ℚ activation y i) 256
+
+-- A sum over the pairs of blocks of two rows
+abbrev pub row : (BlockQ4K → BlockQ8K → ℚ) → List BlockQ4K → List BlockQ8K → ℚ
+row f (x ∷ xs) (y ∷ ys) = f x y +ℚ row f xs ys
+row _ _ _ = 𝟘
+
+abbrev pub dot : List BlockQ4K → List BlockQ8K → ℚ
+dot = row block_dot
+
+-- ---- What the kernel needs of its input
+
+-- Every half is a multiple of 2^-24 below 2^16, so a decoded `d` meets `IsAtMost 16`.
+abbrev pub IsAtMost : ℕ → Float → Type 0
+IsAtMost e x = IsFinite x × abs (val x) ≤ℚ nat (2 ^ e)
+
+abbrev pub IsWeights : BlockQ4K → Type 0
+IsWeights x = IsAtMost 16 x.d × IsAtMost 16 x.dmin
+
+-- `quantize_row_q8_K` writes each bsum as the sum of its 16 quants.
+abbrev pub HasSums : BlockQ8K → Type 0
+HasSums y =
+    (j : ℕ) → j < 16 → get_or y.bsums j (pos 0) ≡ sum (λ k. get_or y.qs (16 * j + k) (pos 0)) 16
+
+abbrev pub IsActivations : BlockQ8K → Type 0
+IsActivations y = IsAtMost 64 y.d × HasSums y
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each P xs = (i : ℕ) (x : _) → get_elem? xs i ≡ some x → P x
+
+-- The most that either sum can be, whatever the bytes and the bsums hold: 16 * 63 * 32768
+abbrev pub IsSmall : ℤ → Type 0
+IsSmall s = magnitude s ≤ 33030144
+
+-- ---- The error bound
+
+-- The size that rounding errors are relative to: for each block, |dy| (|d| |quants_sum| + |dmin| |mins_sum|)
+abbrev pub block_size : BlockQ4K → BlockQ8K → ℚ
+block_size x y =
+    abs (val x.d *ℚ val y.d *ℚ rational (quants_sum x.scales x.qs y.qs))
+    +ℚ abs (val x.dmin *ℚ val y.d *ℚ rational (mins_sum x.scales y.bsums))
+
+abbrev pub size : List BlockQ4K → List BlockQ8K → ℚ
+size = row block_size
+
+-- Higham's k u / (1 - k u), for u = 2^-24
+abbrev pub gamma : ℕ → ℚ
+gamma k = k // (2 ^ 24 - k)
+
+-- What underflow can add over n blocks
+abbrev pub tiny : ℕ → ℚ
+tiny n = (2 * n + 1) // (2 ^ 124)
+
+abbrev pub IsNear : (error exact : ℚ) → Float → Type 0
+IsNear error exact r = IsFinite r × abs (val r -ℚ exact) ≤ℚ error
+
+abbrev pub IsDot : List BlockQ4K → List BlockQ8K → Float → Type 0
+IsDot xs ys = IsNear (gamma (length xs + 4) *ℚ size xs ys +ℚ tiny (length xs)) (dot xs ys)
+
+-- The binary32 that is nearest to a whole number, with ties to even
+abbrev pub nearest : ℤ → Float
+nearest = of_int binary32
+
+-- One product d * dy * s of a whole number s, with its three roundings
+abbrev pub IsProduct : (d dy : Float) (s : ℤ) → Float → Type 0
+IsProduct d dy s =
+    let exact = val d *ℚ val dy *ℚ rational s in IsNear (gamma 3 *ℚ abs exact +ℚ 1 // (2 ^ 125)) exact

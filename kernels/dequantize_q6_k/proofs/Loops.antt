@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Loops ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set
+from Rattle.dequantize_q6_k.crate.invariants use FilledTo
+from Rattle.dequantize_q6_k.specs use Each, IsExactly, exact
+from RattleIeee.Float use Float
+from native.List use get_elem?, length, length-set, set
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+-- One more number, written at index n
+pub filled_next : {n next : ℕ} {x : List ℕ} {old now : List Float} {v : Float}
+    → FilledTo n x old now → next ≡ n + 1 → IsExactly (exact x n) v → FilledTo next x old (set now n v)
+filled_next {n} {x} {now} {v} (size, before) next_is here =
+    (length-set now n v ∙ size,
+      λ i r under at_r.
+        elim (at_set now n i v at_r) [
+          | inl (is_n, is_v) ↦ subst (λ k. IsExactly (exact x k) r) (sym is_n) (subst (IsExactly (exact x n)) (sym is_v) here)
+          | inr (other, at_old) ↦ before i r (omega only (under, next_is, other)) at_old
+        ])
+
+-- The same with the count written another way
+pub filled_same : {n k : ℕ} {x : List ℕ} {old now : List Float} → n ≡ k → FilledTo n x old now → FilledTo k x old now
+filled_same {x} {old} {now} is filled = subst (λ i. FilledTo i x old now) is filled
+
+pub filled_end : {n : ℕ} {x : List ℕ} {old now : List Float} → FilledTo n x old now → length old ≤ n → Each IsExactly x now
+filled_end {now} (size, each) all i r at_r = each i r (omega only (at_bound now i at_r, size, all)) at_r

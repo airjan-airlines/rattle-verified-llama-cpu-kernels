@@ -1,0 +1,187 @@
+-- `rotate_pair`: from the four products and two sums to the error bound.
+from Prim.Native.Nat use ℕ, ◌^◌
+use Rattle.rope.crate.proofs.Errors as E
+from Rattle.rope.crate.proofs.Errors use Off, Off-abs, fl_off
+from Rattle.rope.crate.proofs.Reals use One32, Own, Off-neg, abs_below, own, rotated_off, size_nonneg, sum_size
+from Rattle.rope.specs use Computed, HasRoom, IsUnit, Near, RotatesNear, rotation_error, times
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, canonicalize, fin, inf, nan
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite
+from RattleFloats.Proofs.FloatOps use InRange, add_val, mul_val, sub_val
+from RattleFloats.Proofs.Real use rat-add, rat-mul, rat-sub, ℝ_algebra
+from RattleFloats.Proofs.Rounding use fl_error
+from RattleFloats.Rounds use real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, of_≡, to_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, fl, val
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use ℚ_algebra
+use reals.Solver.Order as Ord
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub same_finite : (w x : Float) → canonicalize w ≡ x → IsFinite x → w ≡ x
+same_finite (fin _ _ _) x is _ = is
+same_finite (inf _) x is _ = is
+same_finite (nan _ _ _) x is finite = absurd (subst IsFinite (sym is) finite)
+
+-- ---- Sizes, over the rationals
+
+abbrev OwnQ : ℚ → ℚ → Type 0
+OwnQ a q = Q.◌≤◌ q a × Q.◌≤◌ (Q.neg q) a
+
+ownQ : (q : ℚ) → OwnQ (Q.abs q) q
+ownQ q = (Ord.≤-abs ℚ_algebra q, Ord.neg-≤-abs ℚ_algebra q)
+
+-- The size of a rounded product, where a is that of the factor x
+abbrev pub Grown : ℚ → ℚ
+Grown a = Q.◌+◌ (Q.◌*◌ (Q.◌+◌ Q.𝟙 (1 // (2 ^ 24))) a) (1 // (2 ^ 150))
+
+-- A factor of at most 1 in size makes nothing larger.
+shrinks : (x c a : ℚ) → OwnQ a x → OwnQ Q.𝟙 c → OwnQ a (Q.◌*◌ x c)
+shrinks x c a h k =
+    (S.lin (h.1 S.✕ k.1 S.& h.0 S.✕ k.0 S.& h.0 S.✕ k.1 S.& h.1 S.✕ k.0) (reify S.atom) unfold follows in tt,
+      S.lin (h.1 S.✕ k.1 S.& h.0 S.✕ k.0 S.& h.0 S.✕ k.1 S.& h.1 S.✕ k.0) (reify S.atom) unfold follows in tt)
+
+rounded_size : (q r a A : ℚ)
+    → OwnQ a q → Q.◌≤◌ A a
+    → Q.◌≤◌ r (Q.◌+◌ q (Q.◌+◌ (Q.◌*◌ (1 // (2 ^ 24)) A) (1 // (2 ^ 150))))
+      × Q.◌≤◌ q (Q.◌+◌ r (Q.◌+◌ (Q.◌*◌ (1 // (2 ^ 24)) A) (1 // (2 ^ 150))))
+    → OwnQ (Grown a) r
+rounded_size q r a A h k e =
+    (S.lin (h S.& k S.& e) (reify S.atom) unfold follows in tt,
+      S.lin (h S.& k S.& e) (reify S.atom) unfold follows in tt)
+
+pub product : (x c : Float)
+    → IsFinite x
+    → Q.◌≤◌ (Q.abs (val x)) (nat (2 ^ 127))
+    → IsUnit c
+    → HasVal (F.mul binary32 x c) (fl binary32 (Q.◌*◌ (val x) (val c)))
+      × OwnQ (Grown (Q.abs (val x))) (val (F.mul binary32 x c))
+product x c x_fin room (c_fin, unit) =
+    let k = ownQ (val c) in
+    let one : OwnQ Q.𝟙 (val c) =
+      (S.lin (k S.& unit) (reify S.atom) unfold follows in tt, S.lin (k S.& unit) (reify S.atom) unfold follows in tt) in
+    let small = shrinks (val x) (val c) _ (ownQ (val x)) one in
+    let range : InRange binary32 (Q.◌*◌ (val x) (val c)) =
+      (S.lin (small S.& room) (reify S.atom) unfold follows in tt,
+        S.lin (small S.& room) (reify S.atom) unfold follows in tt) in
+    let it = mul_val binary32 x c x_fin c_fin range in
+    (it, subst (OwnQ _) (sym it.1)
+      (rounded_size _ _ _ _ small (Ord.abs-≤ ℚ_algebra _ _ small.0 small.1) (fl_error binary32 _)))
+
+-- ---- One output
+
+mod _ (x0 x1 c s : Float) (fin0 : IsFinite x0) (fin1 : IsFinite x1)
+    (room : Q.◌≤◌ (Q.◌+◌ (Q.abs (val x0)) (Q.abs (val x1))) (nat (2 ^ 127))) (cu : IsUnit c) (su : IsUnit s) where
+
+  abbrev m : Float
+  m = F.mul binary32 x0 c
+
+  abbrev n : Float
+  n = F.mul binary32 x1 s
+
+  A0 : Q.◌≤◌ Q.𝟘 (Q.abs (val x0))
+  A0 = Ord.abs_nonneg ℚ_algebra (val x0)
+
+  A1 : Q.◌≤◌ Q.𝟘 (Q.abs (val x1))
+  A1 = Ord.abs_nonneg ℚ_algebra (val x1)
+
+  pub left : HasVal m (fl binary32 (Q.◌*◌ (val x0) (val c))) × OwnQ (Grown (Q.abs (val x0))) (val m)
+  left = product x0 c fin0 (S.lin (A1 S.& room) (reify S.atom) unfold follows in tt) cu
+
+  pub right : HasVal n (fl binary32 (Q.◌*◌ (val x1) (val s))) × OwnQ (Grown (Q.abs (val x1))) (val n)
+  right = product x1 s fin1 (S.lin (A0 S.& room) (reify S.atom) unfold follows in tt) su
+
+  pub plus : HasVal (F.add binary32 m n) (fl binary32 (Q.◌+◌ (val m) (val n)))
+  plus =
+      let l = left.1 in
+      let r = right.1 in
+      add_val binary32 m n left.0.0 right.0.0
+        (S.lin (l S.& r S.& room) (reify S.atom) unfold follows in tt,
+          S.lin (l S.& r S.& room) (reify S.atom) unfold follows in tt)
+
+  pub minus : HasVal (F.sub binary32 m n) (fl binary32 (Q.◌-◌ (val m) (val n)))
+  minus =
+      let l = left.1 in
+      let r = right.1 in
+      sub_val binary32 m n left.0.0 right.0.0
+        (S.lin (l S.& r S.& room) (reify S.atom) unfold follows in tt,
+          S.lin (l S.& r S.& room) (reify S.atom) unfold follows in tt)
+
+-- The error of one product, as a real
+product_error : (x c m : Float)
+    → val m ≡ fl binary32 (Q.◌*◌ (val x) (val c))
+    → Off (One32 (abs (real x * real c))) (real m) (real x * real c)
+product_error x c m is =
+    subst (λ z. Off (One32 (abs (real x * real c))) (rat z) (real x * real c)) (sym is)
+      (subst (λ w. Off (One32 (abs w)) (rat (fl binary32 (Q.◌*◌ (val x) (val c)))) w)
+        (rat-mul (val x) (val c)) (fl_off binary32 _))
+
+abs-neg : (b : ℝ) → abs (neg b) ≡ abs b
+abs-neg = Ord.abs-neg ℝ_algebra
+
+near : (e y : ℝ) (r : Float) → IsFinite r → Off e (real r) y → Near e y r
+near e y r finite h = (finite, Off-abs _ _ _ h)
+
+pub sum_near : (x0 x1 c s y : Float)
+    → HasRoom x0 x1 → IsUnit c → IsUnit s
+    → y ≡ F.add binary32 (F.mul binary32 x0 c) (F.mul binary32 x1 s)
+    → Near (rotation_error (real x0 * real c) (real x1 * real s)) (real x0 * real c + real x1 * real s) y
+sum_near x0 x1 c s y (fin0, fin1, room) cu su is =
+    let l = left x0 x1 c s fin0 fin1 room cu su in
+    let r = right x0 x1 c s fin0 fin1 room cu su in
+    let (finite, value) = plus x0 x1 c s fin0 fin1 room cu su in
+    let a = real x0 * real c in
+    let b = real x1 * real s in
+    let p = product_error x0 c _ l.0.1 in
+    let q = product_error x1 s _ r.0.1 in
+    let m = F.mul binary32 x0 c in
+    let n = F.mul binary32 x1 s in
+    subst (Near (rotation_error a b) (a + b)) (sym is) (near _ _ _ finite (
+      rotated_off a b (real m) (real n) _ (abs a) (abs b) (abs (real m + real n)) (size_nonneg a) (size_nonneg b) p q
+        (subst (λ z. Off (One32 (abs (real m + real n))) (rat z) (real m + real n)) (sym value)
+          (subst (λ w. Off (One32 (abs w)) (rat (fl binary32 (Q.◌+◌ (val m) (val n)))) w)
+            (rat-add (val m) (val n)) (fl_off binary32 _)))
+        (abs_below _ _ (sum_size a b _ _ _ _ (own a) (own b) p q))))
+
+pub difference_near : (x0 x1 c s y : Float)
+    → HasRoom x0 x1 → IsUnit c → IsUnit s
+    → y ≡ F.sub binary32 (F.mul binary32 x0 c) (F.mul binary32 x1 s)
+    → Near (rotation_error (real x0 * real c) (real x1 * real s)) (real x0 * real c - real x1 * real s) y
+difference_near x0 x1 c s y (fin0, fin1, room) cu su is =
+    let l = left x0 x1 c s fin0 fin1 room cu su in
+    let r = right x0 x1 c s fin0 fin1 room cu su in
+    let (finite, value) = minus x0 x1 c s fin0 fin1 room cu su in
+    let a = real x0 * real c in
+    let b = real x1 * real s in
+    let p = product_error x0 c _ l.0.1 in
+    let m = F.mul binary32 x0 c in
+    let n = F.mul binary32 x1 s in
+    let q : Off (One32 (abs b)) (neg (real n)) (neg b) = Off-neg _ _ _ (product_error x1 s _ r.0.1) in
+    let turned : Own (abs b) (neg b) = subst (λ z. Own z (neg b)) (abs-neg b) (own (neg b)) in
+    let of_neg : (u v : ℝ) → u + neg v ≡ u - v = λ u v. refl in
+    subst (Near (rotation_error a b) (a - b)) (sym is) (near _ _ _ finite (
+      rotated_off a (neg b) (real m) (neg (real n)) _ (abs a) (abs b) (abs (real m - real n)) (size_nonneg a) (size_nonneg b) p q
+        (subst (λ z. Off (One32 (abs (real m - real n))) (rat z) (real m - real n)) (sym value)
+          (subst (λ w. Off (One32 (abs w)) (rat (fl binary32 (Q.◌-◌ (val m) (val n)))) w)
+            (rat-sub (val m) (val n)) (fl_off binary32 _)))
+        (abs_below _ _ (sum_size a (neg b) _ _ _ _ (own a) turned p q))))
+
+-- ---- From the code's values, where a NaN may have lost its bits
+
+-- The product of finite floats needs no `canonicalize`.
+kept : (x c : Float) → IsFinite x → IsFinite c → times x c ≡ F.mul binary32 x c
+kept x c p q = λ i. F.mul binary32 (canonicalize_finite x p i) (canonicalize_finite c q i)
+
+pub rotates : (x0 x1 c s y0 y1 : Float) → Computed x0 x1 c s y0 y1 → RotatesNear x0 x1 c s y0 y1
+rotates x0 x1 c s y0 y1 (is0, is1) room cu su =
+    let first = is0 ∙ λ i. F.sub binary32 (kept x0 c room.0 cu.0 i) (kept x1 s room.1 su.0 i) in
+    let second = is1 ∙ λ i. F.add binary32 (kept x0 s room.0 su.0 i) (kept x1 c room.1 cu.0 i) in
+    let zero = minus x0 x1 c s room.0 room.1 room.2 cu su in
+    let one = plus x0 x1 s c room.0 room.1 room.2 su cu in
+    (difference_near x0 x1 c s y0 room cu su (same_finite y0 _ first zero.0),
+      sum_near x0 x1 s c y1 room su cu (same_finite y1 _ second one.0))

@@ -1,0 +1,461 @@
+-- What the specs refuse, that what they ask for can be met, and the bounds at real sizes. No goal of the code uses this file.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌<◌, ◌≤◌ as ◌≤ℕ◌, ◌^◌
+from Rattle.rope.crate.proofs.Errors use Off, mul_size, mul_size_neg
+from Rattle.rope.crate.proofs.Reals use Own, abs_below, own, size_near, size_nonneg
+from Rattle.rope.specs use
+    Computed, Even, HasRoom, IsFrequency, IsRope, IsRotated, IsTable, IsUnit, Near, RopePair, RotatesNear,
+    TablePair, angle, cos, rope_error, sin, table_error, whole
+from RattleFloats.Ieee use Float, canonicalize, fin, inf, is_nan, nan
+from RattleFloats.Proofs.Real use of_abs_le, rat-mul, stable, total, ℝ_algebra
+from RattleFloats.Proofs.Sizes use rat-abs
+from RattleFloats.Rounds use real
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, to_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite, val
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ
+from native.List use get_elem?, length, length-replicate, replicate
+use reals.Analysis.Trig as Trig
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, ½, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+use reals.Rational.RatLaws as QL
+from reals.Rational.RatLaws use ℚ_algebra
+use reals.Solver.Order as Ord
+from std.Bool use false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev nought : Float
+nought = fin false 0 (pos 0)
+
+abbrev one : Float
+one = fin false 1 (pos 0)
+
+values : (val nought ≡ Q.𝟘) × (val one ≡ Q.𝟙)
+unfolding val Q.computes
+values = (refl, refl)
+
+-- ---- One result only: the code's operations settle each output, but for which NaN it is.
+
+pub computed_decides : (x0 x1 c s y0 y1 z0 z1 : Float)
+    → Computed x0 x1 c s y0 y1 → Computed x0 x1 c s z0 z1
+    → (canonicalize y0 ≡ canonicalize z0) × (canonicalize y1 ≡ canonicalize z1)
+computed_decides _ _ _ _ _ _ _ _ h k = (h.0 ∙ sym k.0, h.1 ∙ sym k.1)
+
+-- ---- What the premises ask for can be met
+
+-- Any frequency up to 1 in size, as each of a Llama model's is
+pub usual_frequency : (f : Float) → IsFinite f → Q.◌≤◌ (Q.abs (val f)) Q.𝟙 → IsFrequency f
+usual_frequency f finite h = (finite, S.lin h (reify S.atom) unfold follows in tt)
+
+-- Any inputs up to 2^126 in size, of any signs
+pub usual_inputs : (x0 x1 : Float) → IsFinite x0 → IsFinite x1
+    → Q.◌≤◌ (Q.abs (val x0)) (nat (2 ^ 126)) → Q.◌≤◌ (Q.abs (val x1)) (nat (2 ^ 126)) → HasRoom x0 x1
+usual_inputs x0 x1 p q h k = (p, q, S.lin (h S.& k) (reify S.atom) unfold follows in tt)
+
+-- Any number of frequencies, of any floats, has a row, an output and a table that meet `requires`.
+pub has_rows : (fs : List Float) → (xs : List Float) × (length xs ≡ 2 *ℕ length fs) × Even (length xs)
+has_rows fs = (replicate (2 *ℕ length fs) nought, length-replicate _ _, (length fs, length-replicate _ _))
+
+-- ---- The cosine and sine at position 1 and frequency 1, where the angle is 1 exactly
+
+at_angle : angle (pos 1) one ≡ 𝟙
+at_angle = sym (rat-mul (nat 1) (val one)) ∙ ap rat ones
+  where
+    product : (q : ℚ) → Q.◌*◌ (nat 1) q ≡ q
+    product q = S.ring (reify S.atom) unfold S.alike in tt
+
+    ones : Q.◌*◌ (nat 1) (val one) ≡ Q.𝟙
+    ones = ap (Q.◌*◌ (nat 1)) values.1 ∙ product Q.𝟙
+
+abbrev Waves : ℝ → ℝ → Type 0
+Waves c s = (rat (1 // 2) ≤ c) × (c ≤ rat (13 // 24)) × (rat (5 // 6) ≤ s) × (s ≤ 𝟙)
+
+waves : Waves (cos 𝟙) (sin 𝟙)
+waves =
+    let from : 𝟘 {R = ℝ} ≤ 𝟙 = lin tt (reify atom) unfold follows in tt in
+    (low _ (Trig.cos_lower 𝟙), high _ (Trig.cos_upper 𝟙 from), up _ (Trig.sin_lower 𝟙 from), (Trig.sin_size 𝟙).1)
+  where
+    low : (c : ℝ) → 𝟙 - ½ * (𝟙 * 𝟙) ≤ c → rat (1 // 2) ≤ c
+    low c h = lin h (reify atom) unfold follows in tt
+
+    high : (c : ℝ) → c ≤ 𝟙 - ½ * (𝟙 * 𝟙) + rat (1 // 24) * (𝟙 * 𝟙 * (𝟙 * 𝟙)) → c ≤ rat (13 // 24)
+    high c h = lin h (reify atom) unfold follows in tt
+
+    up : (s : ℝ) → 𝟙 - rat (1 // 6) * (𝟙 * 𝟙 * 𝟙) ≤ s → rat (5 // 6) ≤ s
+    up s h = lin h (reify atom) unfold follows in tt
+
+one_is_frequency : IsFrequency one
+one_is_frequency = (tt, unfold val Q.computes in tt)
+
+room_of : (x0 x1 : Float) → IsFinite x0 → IsFinite x1
+    → Q.◌≤◌ (Q.◌+◌ (Q.abs (val x0)) (Q.abs (val x1))) (nat (2 ^ 127)) → HasRoom x0 x1
+room_of _ _ p q h = (p, q, h)
+
+-- Each accepted table pair has its cosine from 0.49 to 0.55 and its sine from 0.83.
+pub table_at_one : (c s : Float) → TablePair (pos 1) one c s
+    → (rat (49 // 100) ≤ real c) × (real c ≤ rat (55 // 100)) × (rat (83 // 100) ≤ real s)
+table_at_one c s h =
+    let (_, _, p, q) =
+      subst (λ t. IsUnit c × IsUnit s × (abs (real c - cos t) ≤ table_error (cos t) t) × (abs (real s - sin t) ≤ table_error (sin t) t))
+        at_angle (h one_is_frequency) in
+    let (c0, c1, s0, s1) = waves in
+    let (a, b) = of_abs_le _ _ p in
+    let (d, e) = of_abs_le _ _ q in
+    let positive : 𝟘 ≤ cos 𝟙 = lin c0 (reify atom) unfold follows in tt in
+    let positive' : 𝟘 ≤ sin 𝟙 = lin s0 (reify atom) unfold follows in tt in
+    let n = Ord.abs_of_nonneg ℝ_algebra _ positive in
+    let n' = Ord.abs_of_nonneg ℝ_algebra _ positive' in
+    let unit = unit_size in
+    (go₁ (real c) (cos 𝟙) _ _ a b c0 c1 n unit, go₂ (real c) (cos 𝟙) _ _ a b c0 c1 n unit, go₃ (real s) (sin 𝟙) _ _ d s0 s1 n' unit)
+  where
+    unit_size : abs (𝟙 {R = ℝ}) ≡ 𝟙
+    unit_size = Ord.abs_of_nonneg ℝ_algebra 𝟙 (start tt)
+      where
+        start : Unit {0} → 𝟘 {R = ℝ} ≤ 𝟙
+        start u = lin u (reify atom) unfold follows in tt
+
+    go₁ : (r v a t : ℝ)
+        → neg ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * a + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * t + rat (1 // (2 ^ 149))) ≤ r - v
+        → r - v ≤ (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * a + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * t + rat (1 // (2 ^ 149))
+        → rat (1 // 2) ≤ v → v ≤ rat (13 // 24) → a ≡ v → t ≡ 𝟙
+        → rat (49 // 100) ≤ r
+    go₁ r v a t h k l m e f = lin (h & k & l & m & of_≡ e & of_≡ f) (reify atom) unfold follows in tt
+
+    go₂ : (r v a t : ℝ)
+        → neg ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * a + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * t + rat (1 // (2 ^ 149))) ≤ r - v
+        → r - v ≤ (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * a + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * t + rat (1 // (2 ^ 149))
+        → rat (1 // 2) ≤ v → v ≤ rat (13 // 24) → a ≡ v → t ≡ 𝟙
+        → r ≤ rat (55 // 100)
+    go₂ r v a t h k l m e f = lin (h & k & l & m & of_≡ e & of_≡ f) (reify atom) unfold follows in tt
+
+    go₃ : (r v a t : ℝ)
+        → neg ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * a + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * t + rat (1 // (2 ^ 149))) ≤ r - v
+        → rat (5 // 6) ≤ v → v ≤ 𝟙 → a ≡ v → t ≡ 𝟙
+        → rat (83 // 100) ≤ r
+    go₃ r v a t h l m e f = lin (h & l & m & of_≡ e & of_≡ f) (reify atom) unfold follows in tt
+
+-- ---- One pair at angle 1, from the row (1, 0). The true result is (cos 1, sin 1), about (0.54, 0.84).
+
+one_room : HasRoom one nought
+one_room = (tt, tt, unfold val Q.computes in tt)
+
+zero_room : HasRoom nought one
+zero_room = (tt, tt, unfold val Q.computes in tt)
+
+-- The bound is far below 1/1000 here. u and w are the products with x1 = 0.
+small_error : (a b t x z : ℝ)
+    → abs a ≤ 𝟙 → abs b ≤ 𝟘 → abs t ≤ 𝟙 → abs x ≤ 𝟙 → abs z ≤ 𝟘
+    → rope_error a b t x z ≤ rat (1 // 1000)
+small_error a b t x z h k l m n =
+    go (abs a) (abs b) (abs t) (abs x) (abs z) (size_nonneg a) (size_nonneg b) (size_nonneg t) (size_nonneg x)
+      (size_nonneg z) h k l m n
+  where
+    go : (a b t x z : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ t → 𝟘 ≤ x → 𝟘 ≤ z
+        → a ≤ 𝟙 → b ≤ 𝟘 → t ≤ 𝟙 → x ≤ 𝟙 → z ≤ 𝟘
+        → (rat (3 // (2 ^ 24)) + rat (1 // (2 ^ 46))) * (a + b)
+          + ((rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 74))) * t + rat (1 // (2 ^ 148))) * (x + z)
+          + rat (1 // (2 ^ 148))
+          ≤ rat (1 // 1000)
+    go a b t x z A B T X Z h k l m n =
+        lin (A & B & T & X & Z & h & k & l & m & n & l ✕ X & T ✕ n) (reify atom) unfold follows in tt
+
+-- The first output is u - 0 and the second v + 0, for the waves u and v at the exact angle.
+pair_at_one : (y0 y1 : Float) → RopePair (pos 1) one one nought y0 y1
+    → Off (rat (1 // 1000)) (real y0) (cos 𝟙) × Off (rat (1 // 1000)) (real y1) (sin 𝟙)
+pair_at_one y0 y1 h =
+    let ((_, p), (_, q)) =
+      subst (λ t. Near (rope_error (real one * cos t) (real nought * sin t) t (real one) (real nought))
+            (real one * cos t - real nought * sin t) y0
+          × Near (rope_error (real one * sin t) (real nought * cos t) t (real one) (real nought))
+            (real one * sin t + real nought * cos t) y1)
+        at_angle (h one_is_frequency one_room) in
+    let c = cos 𝟙 in
+    let s = sin 𝟙 in
+    let x_is : real one ≡ 𝟙 = ap rat values.1 in
+    let z_is : real nought ≡ 𝟘 = ap rat values.0 in
+    let (c0, c1, s0, s1) = waves in
+    let unit = units tt in
+    (first (real y0) c (real one) (real nought) s _ x_is z_is (of_abs_le _ _ p)
+        (small_error _ _ _ _ _ (abs_below _ _ (times_one (real one) c x_is c0 c1)) (abs_below _ _ (times_zero (real nought) s z_is))
+          (abs_below _ _ unit.0) (abs_below _ _ (is_one _ x_is)) (abs_below _ _ (is_zero _ z_is))),
+      second (real y1) s (real one) (real nought) c _ x_is z_is (of_abs_le _ _ q)
+        (small_error _ _ _ _ _ (abs_below _ _ (times_one' (real one) s x_is s0 s1)) (abs_below _ _ (times_zero (real nought) c z_is))
+          (abs_below _ _ unit.0) (abs_below _ _ (is_one _ x_is)) (abs_below _ _ (is_zero _ z_is))))
+  where
+    units : Unit {0} → Own 𝟙 (𝟙 {R = ℝ}) × Unit {0}
+    units u = ((lin u (reify atom) unfold follows in tt, lin u (reify atom) unfold follows in tt), tt)
+
+    is_one : (x : ℝ) → x ≡ 𝟙 → Own 𝟙 x
+    is_one x e = (lin (of_≡ e) (reify atom) unfold follows in tt, lin (of_≡ e) (reify atom) unfold follows in tt)
+
+    is_zero : (x : ℝ) → x ≡ 𝟘 → Own 𝟘 x
+    is_zero x e = (lin (of_≡ e) (reify atom) unfold follows in tt, lin (of_≡ e) (reify atom) unfold follows in tt)
+
+    times_one : (x c : ℝ) → x ≡ 𝟙 → rat (1 // 2) ≤ c → c ≤ rat (13 // 24) → Own 𝟙 (x * c)
+    times_one x c e h k =
+        (lin (multiple c (of_≡ e) & h & k) (reify atom) unfold follows in tt,
+          lin (multiple c (of_≡ e) & h & k) (reify atom) unfold follows in tt)
+
+    times_one' : (x s : ℝ) → x ≡ 𝟙 → rat (5 // 6) ≤ s → s ≤ 𝟙 → Own 𝟙 (x * s)
+    times_one' x s e h k =
+        (lin (multiple s (of_≡ e) & h & k) (reify atom) unfold follows in tt,
+          lin (multiple s (of_≡ e) & h & k) (reify atom) unfold follows in tt)
+
+    times_zero : (z s : ℝ) → z ≡ 𝟘 → Own 𝟘 (z * s)
+    times_zero z s e =
+        (lin (multiple s (of_≡ e)) (reify atom) unfold follows in tt, lin (multiple s (of_≡ e)) (reify atom) unfold follows in tt)
+
+    first : (y c x z s e : ℝ) → x ≡ 𝟙 → z ≡ 𝟘 → (neg e ≤ y - (x * c - z * s)) × (y - (x * c - z * s) ≤ e)
+        → e ≤ rat (1 // 1000) → Off (rat (1 // 1000)) y c
+    first y c x z s e p q h k =
+        (lin (multiple c (of_≡ p) & multiple s (of_≡ q) & h & k) (reify atom) unfold follows in tt,
+          lin (multiple c (of_≡ p) & multiple s (of_≡ q) & h & k) (reify atom) unfold follows in tt)
+
+    second : (y s x z c e : ℝ) → x ≡ 𝟙 → z ≡ 𝟘 → (neg e ≤ y - (x * s + z * c)) × (y - (x * s + z * c) ≤ e)
+        → e ≤ rat (1 // 1000) → Off (rat (1 // 1000)) y s
+    second y s x z c e p q h k =
+        (lin (multiple s (of_≡ p) & multiple c (of_≡ q) & h & k) (reify atom) unfold follows in tt,
+          lin (multiple s (of_≡ p) & multiple c (of_≡ q) & h & k) (reify atom) unfold follows in tt)
+
+-- Every accepted output: the first from 0.49 to 0.55, the second at least 0.83.
+pub rope_at_one : (y0 y1 : Float) → RopePair (pos 1) one one nought y0 y1
+    → (rat (49 // 100) ≤ real y0) × (real y0 ≤ rat (55 // 100)) × (rat (83 // 100) ≤ real y1)
+rope_at_one y0 y1 h =
+    let (p, q) = pair_at_one y0 y1 h in
+    let (c0, c1, s0, _) = waves in
+    (go₁ _ _ p c0, go₂ _ _ p c1, go₃ _ _ q s0)
+  where
+    go₁ : (y c : ℝ) → Off (rat (1 // 1000)) y c → rat (1 // 2) ≤ c → rat (49 // 100) ≤ y
+    go₁ y c h k = lin (h & k) (reify atom) unfold follows in tt
+
+    go₂ : (y c : ℝ) → Off (rat (1 // 1000)) y c → c ≤ rat (13 // 24) → y ≤ rat (55 // 100)
+    go₂ y c h k = lin (h & k) (reify atom) unfold follows in tt
+
+    go₃ : (y s : ℝ) → Off (rat (1 // 1000)) y s → rat (5 // 6) ≤ s → rat (83 // 100) ≤ y
+    go₃ y s h k = lin (h & k) (reify atom) unfold follows in tt
+
+-- ---- Results that are refused
+
+not_zero : (r : ℝ) → r ≡ 𝟘 → rat (49 // 100) ≤ r → ⊥
+not_zero r e h = lin (of_≡ e & h) (reify atom) unfold follows in tt
+
+-- An output of 0, in either place
+pub refuses_zero_first : (y1 : Float) → ¬ RopePair (pos 1) one one nought nought y1
+refuses_zero_first y1 h = not_zero _ (ap rat values.0) (rope_at_one nought y1 h).0
+
+pub refuses_zero_second : (y0 : Float) → ¬ RopePair (pos 1) one one nought y0 nought
+refuses_zero_second y0 h = go _ (ap rat values.0) (rope_at_one y0 nought h).2
+  where
+    go : (r : ℝ) → r ≡ 𝟘 → rat (83 // 100) ≤ r → ⊥
+    go r e h = lin (of_≡ e & h) (reify atom) unfold follows in tt
+
+-- Good results in the wrong order, as from swapped cosine and sine
+pub refuses_swapped : (y0 y1 : Float) → RopePair (pos 1) one one nought y0 y1 → ¬ RopePair (pos 1) one one nought y1 y0
+refuses_swapped y0 y1 h k = go _ (rope_at_one y0 y1 h).2 (rope_at_one y1 y0 k).1
+  where
+    go : (r : ℝ) → rat (83 // 100) ≤ r → r ≤ rat (55 // 100) → ⊥
+    go r h k = lin (h & k) (reify atom) unfold follows in tt
+
+-- The rotation the other way, by a sine of the wrong sign: no output below 0 is accepted in the second place.
+pub refuses_backward : (y0 y1 : Float) → real y1 ≤ 𝟘 → ¬ RopePair (pos 1) one one nought y0 y1
+refuses_backward y0 y1 below h = go _ below (rope_at_one y0 y1 h).2
+  where
+    go : (r : ℝ) → r ≤ 𝟘 → rat (83 // 100) ≤ r → ⊥
+    go r h k = lin (h & k) (reify atom) unfold follows in tt
+
+-- A NaN or an infinity, wherever the premises hold
+pub refuses_not_finite : (p : ℤ) (f x0 x1 y0 y1 : Float) → IsFrequency f → HasRoom x0 x1
+    → RopePair p f x0 x1 y0 y1 → IsFinite y0 × IsFinite y1
+refuses_not_finite p f x0 x1 y0 y1 q r h = let (a, b) = h q r in (a.0, b.0)
+
+pub refuses_nan : (p : ℤ) (f x0 x1 y0 y1 : Float) → IsFrequency f → HasRoom x0 x1
+    → is_nan y0 ≡ true → ¬ RopePair p f x0 x1 y0 y1
+refuses_nan p f x0 x1 (nan _ _ _) y1 q r _ h = (h q r).0.0
+refuses_nan p f x0 x1 (inf _) y1 q r never _ = false≢true never
+refuses_nan p f x0 x1 (fin _ _ _) y1 q r never _ = false≢true never
+
+-- ---- Rows: two pairs of the frequency 1, whose inputs are (1, 0) and (1, 0)
+
+abbrev waves_of : List Float
+waves_of = one ∷ one ∷ []
+
+abbrev row : List Float
+row = one ∷ nought ∷ one ∷ nought ∷ []
+
+pub refuses_zeros : ¬ IsRope (pos 1) waves_of row (nought ∷ nought ∷ nought ∷ nought ∷ [])
+refuses_zeros h = refuses_zero_first nought (h.1 0 one one nought nought nought refl refl refl refl refl)
+
+-- The last pair left as it was, at 0
+pub refuses_unwritten_pair : (a b : Float) → ¬ IsRope (pos 1) waves_of row (a ∷ b ∷ nought ∷ nought ∷ [])
+refuses_unwritten_pair a b h = refuses_zero_first nought (h.1 1 one one nought nought nought refl refl refl refl refl)
+
+-- The last pair not rotated, as in place
+pub refuses_unrotated_pair : (a b : Float) → ¬ IsRope (pos 1) waves_of row (a ∷ b ∷ one ∷ nought ∷ [])
+refuses_unrotated_pair a b h = refuses_zero_second one (h.1 1 one one nought one nought refl refl refl refl refl)
+
+pub refuses_shorter : (a b : Float) → ¬ IsRope (pos 1) waves_of row (a ∷ b ∷ [])
+refuses_shorter a b h = absurd (omega only h.0)
+
+-- Good results one element on
+pub refuses_shifted : (a b d : Float) → RopePair (pos 1) one one nought a b
+    → ¬ IsRope (pos 1) waves_of row (b ∷ a ∷ b ∷ d ∷ [])
+refuses_shifted a b d good h = refuses_swapped a b good (h.1 0 one one nought b a refl refl refl refl refl)
+
+-- The table: zeros, swapped entries, and a last pair that wasn't filled
+pub table_refuses_zero : (s : Float) → ¬ TablePair (pos 1) one nought s
+table_refuses_zero s h = not_zero _ (ap rat values.0) (table_at_one nought s h).0
+
+pub table_refuses_swapped : (c s : Float) → TablePair (pos 1) one c s → ¬ TablePair (pos 1) one s c
+table_refuses_swapped c s h k = go _ (table_at_one c s h).2 (table_at_one s c k).1
+  where
+    go : (r : ℝ) → rat (83 // 100) ≤ r → r ≤ rat (55 // 100) → ⊥
+    go r h k = lin (h & k) (reify atom) unfold follows in tt
+
+pub table_refuses_unfilled : (c s : Float) → ¬ IsTable (pos 1) waves_of (c ∷ s ∷ nought ∷ nought ∷ [])
+table_refuses_unfilled c s h = table_refuses_zero nought (h.1 1 one nought nought refl refl refl)
+
+-- ---- The bounds at real sizes: an angle up to 2^17 = 131072
+
+pub table_at_real_sizes : (v t : ℝ) → abs v ≤ 𝟙 → abs t ≤ rat ((2 ^ 17) // 1)
+    → table_error v t ≤ rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 35))
+table_at_real_sizes v t h k = go (abs v) (abs t) h k
+  where
+    go : (v t : ℝ) → v ≤ 𝟙 → t ≤ rat ((2 ^ 17) // 1)
+        → (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 50))) * v + (rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 76))) * t + rat (1 // (2 ^ 149))
+          ≤ rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 35))
+    go v t h k = lin (h & k) (reify atom) unfold follows in tt
+
+-- a = x0 v and b = x1 w, for a cosine and a sine v and w
+pub rope_at_real_sizes : (x z v w t : ℝ) → abs v ≤ 𝟙 → abs w ≤ 𝟙 → abs t ≤ rat ((2 ^ 17) // 1)
+    → rope_error (x * v) (z * w) t x z
+      ≤ (rat (3 // (2 ^ 24)) + rat (1 // (2 ^ 35))) * (abs x + abs z) + rat (1 // (2 ^ 148))
+rope_at_real_sizes x z v w t h k l =
+    go (abs (x * v)) (abs (z * w)) (abs t) (abs x) (abs z) (abs v) (abs w) (Ord.abs-mul ℝ_algebra x v)
+      (Ord.abs-mul ℝ_algebra z w) (size_nonneg x) (size_nonneg z) h k l
+  where
+    go : (a b t x z v w : ℝ) → a ≡ x * v → b ≡ z * w → 𝟘 ≤ x → 𝟘 ≤ z → v ≤ 𝟙 → w ≤ 𝟙 → t ≤ rat ((2 ^ 17) // 1)
+        → (rat (3 // (2 ^ 24)) + rat (1 // (2 ^ 46))) * (a + b)
+          + ((rat (1 // (2 ^ 53)) + rat (1 // (2 ^ 74))) * t + rat (1 // (2 ^ 148))) * (x + z)
+          + rat (1 // (2 ^ 148))
+          ≤ (rat (3 // (2 ^ 24)) + rat (1 // (2 ^ 35))) * (x + z) + rat (1 // (2 ^ 148))
+    go a b t x z v w e f X Z h k l =
+        lin (of_≡ e & of_≡ f & X & Z & X ✕ h & Z ✕ k & X ✕ l & Z ✕ l) (reify atom) unfold follows in tt
+
+-- ---- Norms
+
+-- The exact rotation keeps x0^2 + x1^2.
+pub exact_keeps_norm : (x z t : ℝ)
+    → (x * cos t - z * sin t) * (x * cos t - z * sin t) + (x * sin t + z * cos t) * (x * sin t + z * cos t) ≡ x * x + z * z
+exact_keeps_norm x z t = go x z (cos t) (sin t) (Trig.pythagoras t)
+  where
+    go : (x z c s : ℝ) → s * s + c * c ≡ 𝟙
+        → (x * c - z * s) * (x * c - z * s) + (x * s + z * c) * (x * s + z * c) ≡ x * x + z * z
+    go x z c s e = to_≡ (lin (multiple (x * x + z * z) (of_≡ e)) (reify atom) unfold follows in tt)
+
+-- So an output within e of it has the same norm, but for this much. N bounds the size of both exact outputs.
+pub norm_near : (y0 y1 a b e n : ℝ) → Off e y0 a → Off e y1 b → Own n a → Own n b
+    → Off ((n + n + e) * e + (n + n + e) * e) (y0 * y0 + y1 * y1) (a * a + b * b)
+norm_near y0 y1 a b e n p q h k =
+    let (u, v) = one_square y0 a e n p h in
+    let (r, s) = one_square y1 b e n q k in
+    (lin (u & r) (reify atom) unfold follows in tt, lin (v & s) (reify atom) unfold follows in tt)
+  where
+    one_square : (y a e n : ℝ) → Off e y a → Own n a → Off ((n + n + e) * e) (y * y) (a * a)
+    one_square y a e n h k =
+        let d : Own e (y - a) = (lin h (reify atom) unfold follows in tt, lin h (reify atom) unfold follows in tt) in
+        let s : Own (n + n + e) (y + a) = (lin (h & k) (reify atom) unfold follows in tt, lin (h & k) (reify atom) unfold follows in tt) in
+        let up = mul_size (y + a) (y - a) (n + n + e) e s.0 s.1 d.0 d.1 in
+        let down = mul_size_neg (y + a) (y - a) (n + n + e) e s.0 s.1 d.0 d.1 in
+        (lin up (reify atom) unfold follows in tt, lin down (reify atom) unfold follows in tt)
+
+square_nonneg : (a : ℝ) → 𝟘 ≤ a * a
+square_nonneg a = stable _ _ λ no.
+    let negative : a ≤ 𝟘 = total _ _ λ h. no (up a h) in no (down a negative)
+  where
+    up : (a : ℝ) → 𝟘 ≤ a → 𝟘 ≤ a * a
+    up a h = lin (h ✕ h) (reify atom) unfold follows in tt
+
+    down : (a : ℝ) → a ≤ 𝟘 → 𝟘 ≤ a * a
+    down a h = lin (h ✕ h) (reify atom) unfold follows in tt
+
+-- At an angle up to 2^17, the output's x0^2 + x1^2 is the input's to within 2^-19 of itself, and 2^-140.
+pub rope_keeps_norm : (p : ℤ) (f x0 x1 y0 y1 : Float)
+    → abs (angle p f) ≤ rat ((2 ^ 17) // 1)
+    → IsFrequency f → HasRoom x0 x1 → RopePair p f x0 x1 y0 y1
+    → Off (rat (1 // (2 ^ 19)) * (real x0 * real x0 + real x1 * real x1) + rat (1 // (2 ^ 140)))
+        (real y0 * real y0 + real y1 * real y1) (real x0 * real x0 + real x1 * real x1)
+rope_keeps_norm p f x0 x1 y0 y1 small q r h =
+    let t = angle p f in
+    let x = real x0 in
+    let z = real x1 in
+    let c = cos t in
+    let s = sin t in
+    let n = abs x + abs z in
+    let ((_, d0), (_, d1)) = h q r in
+    let c1 = abs_below c 𝟙 (turn c (Trig.cos_size t)) in
+    let s1 = abs_below s 𝟙 (turn s (Trig.sin_size t)) in
+    let e : ℝ = (rat (3 // (2 ^ 24)) + rat (1 // (2 ^ 35))) * n + rat (1 // (2 ^ 148)) in
+    let k0 = close _ _ _ _ (of_abs_le _ _ d0) (rope_at_real_sizes x z c s t c1 s1 small) in
+    let k1 = close _ _ _ _ (of_abs_le _ _ d1) (rope_at_real_sizes x z s c t s1 c1 small) in
+    let X = part x c c1 in
+    let Z = part z s s1 in
+    let X' = part x s s1 in
+    let Z' = part z c c1 in
+    let it =
+      norm_near (real y0) (real y1) (x * c - z * s) (x * s + z * c) e n k0 k1
+        (minus _ _ _ _ X Z) (plus _ _ _ _ X' Z') in
+    let N : 𝟘 ≤ n = both (abs x) (abs z) (size_nonneg x) (size_nonneg z) in
+    last _ _ _ _ (subst (λ w. Off ((n + n + e) * e + (n + n + e) * e) (real y0 * real y0 + real y1 * real y1) w)
+        (exact_keeps_norm x z t) it)
+      (total_error n (x * x + z * z) N (square_nonneg (n - 𝟙))
+        (squares (abs x) (abs z) (x * x) (z * z) (own_square x) (own_square z) (square_nonneg (abs x - abs z))))
+  where
+    turn : (v : ℝ) → (neg 𝟙 ≤ v) × (v ≤ 𝟙) → Own 𝟙 v
+    turn v h = (h.1, lin (h.0) (reify atom) unfold follows in tt)
+
+    both : (a b : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ a + b
+    both a b h k = lin (h & k) (reify atom) unfold follows in tt
+
+    close : (y a e e' : ℝ) → (neg e ≤ y - a) × (y - a ≤ e) → e ≤ e' → Off e' y a
+    close y a e e' h k = (lin (h & k) (reify atom) unfold follows in tt, lin (h & k) (reify atom) unfold follows in tt)
+
+    part : (x v : ℝ) → abs v ≤ 𝟙 → Own (abs x) (x * v)
+    part x v h =
+        let k = own v in
+        let u = own x in
+        let k' : Own 𝟙 v = go v (abs v) k h in
+        (go₁ x v (abs x) (mul_size x v (abs x) 𝟙 u.0 u.1 k'.0 k'.1), go₂ x v (abs x) (mul_size_neg x v (abs x) 𝟙 u.0 u.1 k'.0 k'.1))
+      where
+        go : (v a : ℝ) → Own a v → a ≤ 𝟙 → Own 𝟙 v
+        go v a h k = (lin (h & k) (reify atom) unfold follows in tt, lin (h & k) (reify atom) unfold follows in tt)
+
+        go₁ : (x v a : ℝ) → x * v ≤ a * 𝟙 → x * v ≤ a
+        go₁ x v a h = lin h (reify atom) unfold follows in tt
+
+        go₂ : (x v a : ℝ) → neg (x * v) ≤ a * 𝟙 → neg (x * v) ≤ a
+        go₂ x v a h = lin h (reify atom) unfold follows in tt
+
+    minus : (a b X Z : ℝ) → Own X a → Own Z b → Own (X + Z) (a - b)
+    minus a b X Z h k = (lin (h & k) (reify atom) unfold follows in tt, lin (h & k) (reify atom) unfold follows in tt)
+
+    plus : (a b X Z : ℝ) → Own X a → Own Z b → Own (X + Z) (a + b)
+    plus a b X Z h k = (lin (h & k) (reify atom) unfold follows in tt, lin (h & k) (reify atom) unfold follows in tt)
+
+    own_square : (x : ℝ) → abs x * abs x ≡ x * x
+    own_square x = sym (Ord.abs-mul ℝ_algebra x x) ∙ Ord.abs_of_nonneg ℝ_algebra _ (square_nonneg x)
+
+    squares : (a b p q : ℝ) → a * a ≡ p → b * b ≡ q → 𝟘 ≤ (a - b) * (a - b)
+        → (a + b) * (a + b) ≤ (p + q) + (p + q)
+    squares a b p q e f h = lin (of_≡ e & of_≡ f & h) (reify atom) unfold follows in tt
+
+    total_error : (n q : ℝ) → 𝟘 ≤ n → 𝟘 ≤ (n - 𝟙) * (n - 𝟙) → n * n ≤ q + q
+        → let e = (rat (3 // (2 ^ 24)) + rat (1 // (2 ^ 35))) * n + rat (1 // (2 ^ 148)) in
+          (n + n + e) * e + (n + n + e) * e ≤ rat (1 // (2 ^ 19)) * q + rat (1 // (2 ^ 140))
+    total_error n q N h k = lin (N & h & k & N ✕ N) (reify atom) unfold follows in tt
+
+    last : (u v e e' : ℝ) → Off e u v → e ≤ e' → Off e' u v
+    last u v e e' h k = (lin (h & k) (reify atom) unfold follows in tt, lin (h & k) (reify atom) unfold follows in tt)

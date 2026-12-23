@@ -1,0 +1,545 @@
+-- A whole row: from what the code's parts promise one another to the contract of `softmax`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌, ◌*◌ as ◌*ℕ◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.core.specs.Lemmas.Numbers.Elementary.OfExponentials use finite_no_nan
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.softmax.crate.proofs.Errors use Off, Off-abs, fl_off
+from Rattle.softmax.crate.proofs.Floats use Gives-of_Made
+from Rattle.softmax.crate.proofs.Powers use
+    NearPower, one_is, power_near, power_of_infinite, power_of_masked, power_of_nan, power_of_same, power_unital,
+    same_finite, still_nan, zero_is
+use Rattle.softmax.crate.proofs.Shares as Shares
+from Rattle.softmax.crate.proofs.Sums use
+    Unital, added_off, added_nan, member_below, nothing, sum_at_most, sum_scaled, sums_off
+from Rattle.softmax.specs use
+    Entry, GivesNans, HasNone, IsSoftmax, Row, SumsToOne, absolute, relative, softmax, sum, total, total-pos, weight,
+    weight_nonneg
+from Rattle.softmax.specs.Steps use IsLargest, IsPart, IsPower, Powers, Scaled, added, one, plus_zero
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, canonicalize, fin, fits, inf, nan
+from RattleFloats.Proofs.Bounds use T_of_true
+from RattleFloats.Proofs.Compare use le_iff
+from RattleFloats.Proofs.FloatOps use div_val, mul_val, rounded_made
+from RattleFloats.Proofs.Fractions use zero-//
+from RattleFloats.Proofs.Real use of_abs_le, rat-add, rat-mul, rat_mono, rat_nonneg, rat_reflects, ℝ_algebra
+from RattleFloats.Proofs.RoundRat use fl-nat, round_rat-//, val-round_rat
+from RattleFloats.Proofs.Rounding use fl_mono, fl_nonneg
+from RattleFloats.Rounds use real, round_rat
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, to_≡, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use HasVal, IsFinite, fl, val
+from RattleIntegers.Integer use pos
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from native.List use get_elem?, length
+use native.Nat as Nat
+from native.Rat use mul-inv_of_pos
+use reals.Analysis.Exp as Exp
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, inv, neg, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Field.FieldLaws use mul-inv
+from reals.Field.Size use mul_cancel, whole_mono, whole_nonneg
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use ℚ_algebra
+use reals.Solver.Order as Ord
+from std.Bool use Bool, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- 1 / s, rounded twice
+
+-- The least f32 above 1 is 1 + 2^-23, so this rounds to 1.
+rounds_to_one : fl binary32 (Q.◌+◌ Q.𝟙 (1 // (2 ^ 25))) ≡ Q.𝟙
+unfolding round_rat val
+rounds_to_one = sym (val-round_rat binary32 (Q.◌+◌ Q.𝟙 (1 // (2 ^ 25))) unfold Q.computes in tt) ∙ unfold Q.computes in refl
+
+pub off_of : (f : _) (q : ℚ) → Q.◌≤◌ Q.𝟘 q
+    → Off (rat (RattleFloats.Value.unit_error f) * rat q + rat (RattleFloats.Value.underflow_error f)) (rat (fl f q)) (rat q)
+off_of f q h =
+    subst (λ v. Off (rat (RattleFloats.Value.unit_error f) * v + rat (RattleFloats.Value.underflow_error f)) (rat (fl f q)) (rat q))
+      (Ord.abs_of_nonneg ℝ_algebra _ (rat_nonneg _ h)) (fl_off f q)
+
+abbrev pub HasPart : Float → Float → Type 0
+HasPart s r =
+    (a : ℚ) × (Q.◌*◌ a (val s) ≡ Q.𝟙) × IsFinite r × Q.◌≤◌ Q.𝟘 (val r) × Q.◌≤◌ (val r) Q.𝟙
+    × ((q : ℚ) × Off (rat (1 // (2 ^ 53)) * rat a + rat (1 // (2 ^ 1075))) (rat q) (rat a)
+      × Off (rat (1 // (2 ^ 24)) * rat q + rat (1 // (2 ^ 150))) (real r) (rat q))
+
+pub has_part : (s r : Float)
+    → IsFinite s
+    → Q.◌≤◌ (Q.◌-◌ Q.𝟙 (1 // (2 ^ 27))) (val s)
+    → IsPart s r
+    → HasPart s r
+has_part s r finite least it =
+    let positive : Q.◌<◌ Q.𝟘 (val s) = λ h. S.lin (least S.& h) (reify S.atom) unfold S.follows in tt in
+    let some : ¬ (val s ≡ Q.𝟘) = λ e. S.lin (least S.& e) (reify S.atom) unfold S.follows in tt in
+    let a = Q.◌/◌ (val one) (val s) in
+    let is : Q.◌*◌ a (val s) ≡ Q.𝟙 =
+      times (val one) (val s) (Q.inv (val s)) (mul-inv_of_pos (val s) positive) one_is in
+    let (A0, A1) = ends a (val s) is positive least in
+    let (q_fin, q_is) = div_val binary64 one s tt finite some
+      (S.lin A0 (reify S.atom) unfold S.follows in tt, S.lin A1 (reify S.atom) unfold S.follows in tt) in
+    let p = F.div binary64 one s in
+    let Q0 : Q.◌≤◌ Q.𝟘 (val p) = subst (Q.◌≤◌ Q.𝟘) (sym q_is) (fl_nonneg binary64 a A0) in
+    let error = off_of binary64 a A0 in
+    let Q1 : Q.◌≤◌ (val p) (Q.◌+◌ Q.𝟙 (1 // (2 ^ 25))) =
+      subst (λ v. Q.◌≤◌ v (Q.◌+◌ Q.𝟙 (1 // (2 ^ 25)))) (sym q_is) (
+        rat_reflects _ _ (subst (λ v. rat (fl binary64 a) ≤ v) (sym (rat-add Q.𝟙 (1 // (2 ^ 25))))
+          (loose (rat a) (rat (fl binary64 a)) (subst (λ v. rat a ≤ v) (rat-add Q.𝟙 (1 // (2 ^ 26))) (rat_mono _ _ A1)) error.0))) in
+    let (r_fin, r_is) = Gives-of_Made binary32 (rounded_made binary32 p q_fin) (
+        inl (S.lin Q0 (reify S.atom) unfold S.follows in tt, S.lin Q1 (reify S.atom) unfold S.follows in tt)) in
+    let same : r ≡ F.rounded binary32 p = same_finite r _ it r_fin in
+    let value : val r ≡ fl binary32 (val p) = ap val same ∙ r_is in
+    (a, is, subst IsFinite (sym same) r_fin,
+      subst (Q.◌≤◌ Q.𝟘) (sym value) (fl_nonneg binary32 _ Q0),
+      subst (λ v. Q.◌≤◌ v Q.𝟙) (sym value) (subst (Q.◌≤◌ (fl binary32 (val p))) rounds_to_one (fl_mono binary32 _ _ Q1)),
+      (val p, subst (λ v. Off (rat (1 // (2 ^ 53)) * rat a + rat (1 // (2 ^ 1075))) (rat v) (rat a)) (sym q_is) error,
+        subst (λ v. Off (rat (1 // (2 ^ 24)) * rat (val p) + rat (1 // (2 ^ 150))) (rat v) (rat (val p))) (sym value)
+          (off_of binary32 (val p) Q0)))
+  where
+    times : (o d i : ℚ) → Q.◌*◌ d i ≡ Q.𝟙 → o ≡ Q.𝟙 → Q.◌*◌ (Q.◌*◌ o i) d ≡ Q.𝟙
+    times o d i e u = subst (λ o. Q.◌*◌ (Q.◌*◌ o i) d ≡ Q.𝟙) (sym u) (S.lin e (reify S.atom) unfold S.follows in tt)
+
+    ends : (a s : ℚ) → Q.◌*◌ a s ≡ Q.𝟙 → Q.◌<◌ Q.𝟘 s → Q.◌≤◌ (Q.◌-◌ Q.𝟙 (1 // (2 ^ 27))) s
+        → Q.◌≤◌ Q.𝟘 a × Q.◌≤◌ a (Q.◌+◌ Q.𝟙 (1 // (2 ^ 26)))
+    ends a s e p h =
+        (Ord.mul_cancel ℚ_algebra _ _ s p (S.lin e (reify S.atom) unfold S.follows in tt),
+          Ord.mul_cancel ℚ_algebra _ _ s p (S.lin (e S.& h) (reify S.atom) unfold S.follows in tt))
+
+    loose : (a q : ℝ) → a ≤ rat Q.𝟙 + rat (1 // (2 ^ 26))
+        → q ≤ a + (rat (1 // (2 ^ 53)) * a + rat (1 // (2 ^ 1075)))
+        → q ≤ rat Q.𝟙 + rat (1 // (2 ^ 25))
+    loose a q h k = lin (h & k) (reify atom) unfold follows in tt
+
+-- ---- y r, rounded
+
+pub product : (y r z : Float) → Unital y → IsFinite r → Q.◌≤◌ Q.𝟘 (val r) → Q.◌≤◌ (val r) Q.𝟙
+    → canonicalize z ≡ F.mul binary32 y r
+    → IsFinite z × Q.◌≤◌ Q.𝟘 (val z) × Q.◌≤◌ (val z) Q.𝟙
+      × Off (rat (1 // (2 ^ 24)) * (real y * real r) + rat (1 // (2 ^ 150))) (real z) (real y * real r)
+product y r z (_, y_fin, Y0, Y1) r_fin R0 R1 it =
+    let p = Q.◌*◌ (val y) (val r) in
+    let P0 : Q.◌≤◌ Q.𝟘 p = S.lin (Y0 S.✕ R0) (reify S.atom) unfold S.follows in tt in
+    let P1 : Q.◌≤◌ p Q.𝟙 = S.lin (Y1 S.✕ R0 S.& R1) (reify S.atom) unfold S.follows in tt in
+    let (fine, is) = mul_val binary32 y r y_fin r_fin
+      (S.lin P0 (reify S.atom) unfold S.follows in tt, S.lin P1 (reify S.atom) unfold S.follows in tt) in
+    let same = same_finite z _ it fine in
+    let value : val z ≡ fl binary32 p = ap val same ∙ is in
+    (subst IsFinite (sym same) fine, subst (Q.◌≤◌ Q.𝟘) (sym value) (fl_nonneg binary32 _ P0),
+      subst (λ v. Q.◌≤◌ v Q.𝟙) (sym value) (subst (Q.◌≤◌ (fl binary32 p)) (fl-nat binary32 1 omega) (fl_mono binary32 _ Q.𝟙 P1)),
+      subst (λ v. Off (rat (1 // (2 ^ 24)) * (real y * real r) + rat (1 // (2 ^ 150))) (rat v) (real y * real r)) (sym value)
+        (subst (λ v. Off (rat (1 // (2 ^ 24)) * v + rat (1 // (2 ^ 150))) (rat (fl binary32 p)) v) (rat-mul _ _)
+          (off_of binary32 p P0)))
+
+round_nothing : (s : Bool) (a c : ℕ) → a ≡ 0 → 0 <ℕ c → F.round binary32 false a c ≡ plus_zero
+unfolding round_rat Q.computes
+round_nothing _ a c none positive =
+    ap (λ a. F.round binary32 false a c) none ∙ sym (round_rat-// binary32 0 c positive) ∙ ap (round_rat binary32) (zero-// c)
+
+-- +0 times a number above 0 is +0.
+pub masked_product : (r z : Float) → IsFinite r → Q.◌<◌ Q.𝟘 (val r) → canonicalize z ≡ F.mul binary32 plus_zero r → z ≡ plus_zero
+unfolding val
+masked_product (fin false n d) z _ _ it = same_finite z plus_zero (it ∙ round_nothing false _ _ (Nat.zero-mul _) (Nat.mul-pos omega (down_pos d))) tt
+masked_product (fin true n d) z _ above _ =
+    absurd (above (S.lin (reals.Rational.RatLaws.//_nonneg (n *ℕ F.up d) (F.down d)) (reify S.atom) unfold S.follows in tt))
+masked_product (inf _) _ never _ _ = absurd never
+masked_product (nan _ _ _) _ never _ _ = absurd never
+
+-- ---- The largest entry
+
+-- In a row that has a softmax, the largest entry is finite, and stands somewhere in the row.
+pub largest_in_row : (xs : List Float) (m : Float) → Row xs → IsLargest xs m
+    → IsFinite m × ((j : ℕ) × (get_elem? xs j ≡ some m))
+      × ((i : ℕ) (x : Float) → get_elem? xs i ≡ some x → IsFinite x → Q.◌≤◌ (val x) (val m))
+largest_in_row xs m (_, allowed, (i, x, at, finite)) it =
+    let (above, member) = it λ i x at. no_nan x (allowed i x at) in
+    let (m_fin, place) = the m finite (above i x at) member in
+    (m_fin, place, λ i x at finite. (le_iff x m finite m_fin).0 (T_of_true _ (above i x at)))
+  where
+    no_nan : (x : Float) → IsFinite x ⊎ (x ≡ inf true) → F.is_nan x ≡ false
+    no_nan x (inl finite) = finite_no_nan x finite
+    no_nan x (inr masked) = ap F.is_nan masked
+
+    not_below : (x : Float) → IsFinite x → F.le x (inf true) ≡ true → ⊥
+    not_below (fin _ _ _) _ h = false≢true h
+    not_below (inf _) never _ = never
+    not_below (nan _ _ _) never _ = never
+
+    the : (m : Float) → IsFinite x → F.le x m ≡ true
+        → (m ≡ inf true) ⊎ ((i : ℕ) × (get_elem? xs i ≡ some m))
+        → IsFinite m × ((j : ℕ) × (get_elem? xs j ≡ some m))
+    the m finite h (inl bottom) = absurd (not_below x finite (subst (λ m. F.le x m ≡ true) bottom h))
+    the m finite h (inr (j, there)) = elim (allowed j m there) [
+      | inl own ↦ (own, (j, there))
+      | inr bottom ↦ absurd (not_below x finite (subst (λ m. F.le x m ≡ true) bottom h))
+    ]
+
+-- ---- The exact softmax, from the largest entry down
+
+-- e^x e^-m is e^(x - m).
+weight_shifted : (x m : Float) → IsFinite x → weight x * Exp.exp (neg (real m)) ≡ Exp.exp (real x - real m)
+unfolding weight
+weight_shifted (fin s k e) m _ =
+    sym (Exp.exp-add (real (fin s k e)) (neg (real m))) ∙ ap Exp.exp (go (real (fin s k e)) (real m))
+  where
+    go : (a b : ℝ) → a + neg b ≡ a - b
+    go a b = to_≡ (lin (nothing tt) (reify atom) unfold follows in tt)
+weight_shifted (inf _) m never = absurd never
+weight_shifted (nan _ _ _) m never = absurd never
+
+weight_masked : (x : Float) → x ≡ inf true → weight x ≡ 𝟘
+unfolding weight
+weight_masked x is = ap weight is
+
+pub relative_is : (n : ℕ)
+    → rat {R = ℝ} (relative n) ≡ rat (1 // (2 ^ 22)) + rat (1 // (2 ^ 34)) + whole n * rat (1 // (2 ^ 51))
+relative_is n = rat-add _ _ ∙ λ i. rat-add (1 // (2 ^ 22)) (1 // (2 ^ 34)) i + rat-mul (nat n) (1 // (2 ^ 51)) i
+
+mod _ (xs ys zs : List Float) (m s r : Float)
+    (held : (i : ℕ) (x : Float) → get_elem? xs i ≡ some x → T (fits binary32 x))
+    (max_is : IsLargest xs m) (filled : Powers m xs ys) (sum_is : canonicalize s ≡ added plus_zero ys)
+    (part_is : IsPart s r) (scaled : Scaled r ys zs) where
+  mod _ (row : Row xs) where
+    c : ℝ
+    c = Exp.exp (neg (real m))
+
+    -- The exact power of an entry, which is 0 for a masked one
+    t : Float → ℝ
+    t x = weight x * c
+
+    m_fin : IsFinite m
+    m_fin = (largest_in_row xs m row max_is).0
+
+    m_held : T (fits binary32 m)
+    m_held = let (_, (j, there), _) = largest_in_row xs m row max_is in held j m there
+
+    -- Each y is a number from 0 to 1 and near t.
+    each_power : (i : ℕ) (x y : Float) → get_elem? xs i ≡ some x → get_elem? ys i ≡ some y
+        → Unital y × NearPower (t x) y
+    unfolding t c fits
+    each_power i x y at out =
+        let it = filled.1 i x y at out in
+        elim (row.1 i x at) [
+          | inl finite ↦
+              let below = (largest_in_row xs m row max_is).2 i x at finite in
+              (power_unital m x y m_held (held i x at) m_fin finite below it,
+                subst (λ t. NearPower t y) (sym (weight_shifted x m finite))
+                  (power_near m x y m_held (held i x at) m_fin finite below it))
+          | inr masked ↦
+              let is : y ≡ plus_zero = power_of_masked m y m_held m_fin (subst (λ x. IsPower m x y) masked it) in
+              (subst Unital (sym is) nil_unital,
+                subst (λ y. NearPower (weight x * c) y) (sym is)
+                  (subst (λ w. NearPower (w * c) plus_zero) (sym (weight_masked x masked)) (nil_near _ c (ap rat zero_is))))
+        ]
+      where
+        nil_unital : Unital plus_zero
+        nil_unital = (tt, tt, Ord.≤_of_≡ ℚ_algebra _ _ (sym zero_is),
+          subst (λ v. Q.◌≤◌ v Q.𝟙) (sym zero_is) unfold Q.computes in tt)
+
+        nil_near : (v c : ℝ) → v ≡ 𝟘
+            → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 39))) * (𝟘 * c) + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 990)))) v (𝟘 * c)
+        nil_near v c e = (lin (of_≡ e) (reify atom) unfold follows in tt, lin (of_≡ e) (reify atom) unfold follows in tt)
+
+    N : ℝ
+    N = whole (length xs)
+
+    T' : ℝ
+    T' = sum t xs
+
+    every_unital : (i : ℕ) (y : Float) → get_elem? ys i ≡ some y → Unital y
+    every_unital i y out =
+        let (x, at) = has_some xs i (omega only (at_bound ys i out, filled.0)) in (each_power i x y at out).0
+
+    -- One of the powers is 1.
+    has_one : 𝟙 ≤ sum real ys
+    has_one =
+        let (_, (j, there), _) = largest_in_row xs m row max_is in
+        let (y, out) = has_some ys j (omega only (at_bound xs j there, filled.0)) in
+        let is = power_of_same m y m_held m_fin (filled.1 j m y there out) in
+        subst (λ v. v ≤ sum real ys) (ap rat is)
+          (member_below real ys (λ i y out. rat_nonneg _ (every_unital i y out).2) j y out)
+
+    T_least : 𝟙 ≤ T'
+    unfolding T' t c
+    T_least =
+        let (_, (j, there), _) = largest_in_row xs m row max_is in
+        let own : t m ≡ 𝟙 = weight_shifted m m m_fin ∙ ap Exp.exp (gone (real m)) ∙ Exp.exp-zero in
+        subst (λ v. v ≤ sum t xs) own
+          (member_below t xs (λ i x _. times _ _ (weight_nonneg x) (Exp.exp_nonneg _)) j m there)
+      where
+        gone : (a : ℝ) → a - a ≡ 𝟘
+        gone a = to_≡ (lin (nothing tt) (reify atom) unfold follows in tt)
+
+        times : (a b : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ a * b
+        times a b h k = lin (h ✕ k) (reify atom) unfold follows in tt
+
+    N0 : 𝟘 ≤ N
+    unfolding N
+    N0 = whole_nonneg ℝ (length xs)
+
+    N1 : N ≤ whole (2 ^ 24)
+    unfolding N
+    N1 = whole_mono ℝ (length xs) (2 ^ 24) row.0
+
+    sum_ys : Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 38))) * T') (sum real ys) T'
+    unfolding N T'
+    sum_ys =
+        Shares.sum_of_powers _ _ N T_least N0 N1
+          (sums_off t real _ _ xs ys filled.0 λ i x y at out. (each_power i x y at out).1)
+
+    s_facts : IsFinite s
+        × Off (N * rat (1 // (2 ^ 52)) * sum real ys + N * rat (1 // (2 ^ 1070))) (real s) (sum real ys)
+    unfolding N
+    s_facts =
+        let (own, _, near) = added_off ys (subst (λ n. n ≤ℕ 2 ^ 24) (sym filled.0) row.0) every_unital in
+        let same = same_finite s _ sum_is own in
+        (subst IsFinite (sym same) own,
+          subst (λ n. Off (whole n * rat (1 // (2 ^ 52)) * sum real ys + whole n * rat (1 // (2 ^ 1070))) (real s) (sum real ys)) filled.0
+            (subst (λ v. Off (whole (length ys) * rat (1 // (2 ^ 52)) * sum real ys + whole (length ys) * rat (1 // (2 ^ 1070))) (real v) (sum real ys))
+              (sym same) near))
+
+    s_least : Q.◌≤◌ (Q.◌-◌ Q.𝟙 (1 // (2 ^ 27))) (val s)
+    s_least = rat_reflects _ _ (subst (λ v. v ≤ real s) (sym (RattleFloats.Proofs.Real.rat-sub Q.𝟙 (1 // (2 ^ 27))))
+        (go _ _ N has_one N0 N1 s_facts.1.1))
+      where
+        go : (s S n : ℝ) → 𝟙 ≤ S → 𝟘 ≤ n → n ≤ whole (2 ^ 24)
+            → S ≤ s + (n * rat (1 // (2 ^ 52)) * S + n * rat (1 // (2 ^ 1070)))
+            → rat Q.𝟙 - rat (1 // (2 ^ 27)) ≤ s
+        go s S n S1 N0 N1 h = lin (S1 & N0 & N1 & h & N1 ✕ S1) (reify atom) unfold follows in tt
+
+    -- 1 / T', which is e^m over the total
+    w : ℝ
+    w = inv (total xs) (inr (total-pos xs row)) * Exp.exp (real m)
+
+    total_inverse : total xs * inv (total xs) (inr (total-pos xs row)) ≡ 𝟙
+    total_inverse = mul-inv _ _
+
+    -- e^-m e^m
+    c_inverse : c * Exp.exp (real m) ≡ 𝟙
+    unfolding c
+    c_inverse = go _ _ (Exp.exp-neg (real m))
+      where
+        go : (a b : ℝ) → a * b ≡ 𝟙 → b * a ≡ 𝟙
+        go a b e = to_≡ (lin (of_≡ e) (reify atom) unfold follows in tt)
+
+    T_is : T' ≡ total xs * c
+    unfolding T' t
+    T_is = sum_scaled weight t c xs λ i x at. refl
+
+    w_inverse : w * T' ≡ 𝟙
+    unfolding w
+    w_inverse = go (total xs) _ c (Exp.exp (real m)) T' T_is total_inverse c_inverse
+      where
+        go : (t i c e T : ℝ) → T ≡ t * c → t * i ≡ 𝟙 → c * e ≡ 𝟙 → i * e * T ≡ 𝟙
+        go t i c e T d a b = to_≡ (lin (multiple (i * e) (of_≡ d) & multiple (c * e) (of_≡ a) & of_≡ b) (reify atom) unfold follows in tt)
+
+    -- The exact softmax is t w.
+    exact : (x : Float) → t x * w ≡ softmax xs row x
+    unfolding t w softmax
+    exact x = go (weight x) c _ (Exp.exp (real m)) c_inverse
+      where
+        go : (v c i e : ℝ) → c * e ≡ 𝟙 → v * c * (i * e) ≡ v * i
+        go v c i e a = to_≡ (lin (multiple (v * i) (of_≡ a)) (reify atom) unfold follows in tt)
+
+    w_between : (𝟘 ≤ w) × (w ≤ 𝟙)
+    w_between =
+        let low : 𝟘 ≤ w = mul_cancel T' _ _ (positive T' T_least) (start w T' w_inverse) in
+        (low, end w T' w_inverse T_least low)
+      where
+        positive : (T : ℝ) → 𝟙 ≤ T → ¬ (T ≤ 𝟘)
+        positive T h k = lin (h & k) (reify atom) unfold follows in tt
+
+        start : (w T : ℝ) → w * T ≡ 𝟙 → T * 𝟘 ≤ T * w
+        start w T e = lin (of_≡ e) (reify atom) unfold follows in tt
+
+        end : (w T : ℝ) → w * T ≡ 𝟙 → 𝟙 ≤ T → 𝟘 ≤ w → w ≤ 𝟙
+        end w T e h k = lin (of_≡ e & k ✕ h) (reify atom) unfold follows in tt
+
+    t_between : (i : ℕ) (x : Float) → get_elem? xs i ≡ some x → (𝟘 ≤ t x) × (t x ≤ 𝟙)
+    unfolding t c
+    t_between i x at = elim (row.1 i x at) [
+      | inl finite ↦
+          subst (λ v. (𝟘 ≤ v) × (v ≤ 𝟙)) (sym (weight_shifted x m finite))
+            (Exp.exp_nonneg _, Exp.exp-≤-one _ (under _ _ (rat_mono _ _ ((largest_in_row xs m row max_is).2 i x at finite))))
+      | inr masked ↦ subst (λ v. (𝟘 ≤ v * c) × (v * c ≤ 𝟙)) (sym (weight_masked x masked)) (nil c)
+    ]
+      where
+        under : (a b : ℝ) → a ≤ b → a - b ≤ 𝟘
+        under a b h = lin h (reify atom) unfold follows in tt
+
+        nil : (c : ℝ) → (𝟘 ≤ 𝟘 * c) × (𝟘 * c ≤ 𝟙)
+        nil c = (lin (nothing tt) (reify atom) unfold follows in tt, lin (nothing tt) (reify atom) unfold follows in tt)
+
+    r_facts : HasPart s r
+    r_facts = has_part s r s_facts.0 s_least part_is
+
+    r_near : Off
+        ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 35)) + N * rat (7 // (2 ^ 54))) * w
+          + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 1000))))
+        (real r) w
+    r_near =
+        let (a, a_is, _, _, _, (q, q_near, end)) = r_facts in
+        let inverse : rat a * real s ≡ 𝟙 = sym (rat-mul a (val s)) ∙ ap rat a_is in
+        let (_, near) =
+          Shares.part_near (real s) T' (rat a) w N T_least N0 N1 inverse w_inverse w_between.0
+            (Shares.sum_near (real s) (sum real ys) T' N T_least N0 N1 sum_ys s_facts.1) in
+        Shares.rounded_part (real r) (rat q) (rat a) w N w_between.0 N0 N1 near q_near end
+
+    T_most : T' ≤ N
+    unfolding T' N
+    T_most = sum_at_most t xs λ i x at. (t_between i x at).1
+
+    -- r is above 0, since T' is at most n.
+    r_positive : Q.◌<◌ Q.𝟘 (val r)
+    r_positive none = far T' w (real r) N w_inverse T_most w_between.0 N0 N1 r_near.1 (rat_mono _ _ none)
+      where
+
+        far : (T w r n : ℝ) → w * T ≡ 𝟙 → T ≤ n → 𝟘 ≤ w → 𝟘 ≤ n → n ≤ whole (2 ^ 24)
+            → w ≤ r + ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 35)) + n * rat (7 // (2 ^ 54))) * w
+                + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 1000))))
+            → r ≤ 𝟘
+            → ⊥
+        far T w r n e h W0 N0 N1 k l =
+            lin (of_≡ e & W0 & W0 ✕ h & W0 ✕ N1 & k & l) (reify atom) unfold follows in tt
+
+  -- ---- Rows with no softmax
+
+  -- One power that is a NaN makes every result one.
+  spreads : (i : ℕ) (y : Float) → get_elem? ys i ≡ some y → F.is_nan y ≡ true
+      → (k : ℕ) (z : Float) → get_elem? zs k ≡ some z → F.is_nan z ≡ true
+  spreads i y at h k z result =
+      let s_nan = still_nan s (ap F.is_nan sum_is ∙ added_nan ys i plus_zero y at h) in
+      let r_nan = still_nan r (ap F.is_nan part_is ∙ by_nan s s_nan) in
+      let (y, out) = has_some ys k (omega only (at_bound zs k result, scaled.0)) in
+      still_nan z (ap F.is_nan (scaled.1 k y z out result) ∙ times_nan y r r_nan)
+    where
+      by_nan : (s : Float) → F.is_nan s ≡ true → F.is_nan (F.rounded binary32 (F.div binary64 one s)) ≡ true
+      by_nan (nan _ _ _) _ = refl
+      by_nan (inf _) h = absurd (false≢true h)
+      by_nan (fin _ _ _) h = absurd (false≢true h)
+
+      times_nan : (y r : Float) → F.is_nan r ≡ true → F.is_nan (F.mul binary32 y r) ≡ true
+      times_nan (nan _ _ _) (nan _ _ _) _ = refl
+      times_nan (inf _) (nan _ _ _) _ = refl
+      times_nan (fin _ _ _) (nan _ _ _) _ = refl
+      times_nan _ (inf _) h = absurd (false≢true h)
+      times_nan _ (fin _ _ _) h = absurd (false≢true h)
+
+  -- A NaN stands in a list, or it has none.
+  any_nan : (xs : List Float)
+      → ((i : ℕ) × (x : Float) × (get_elem? xs i ≡ some x) × (F.is_nan x ≡ true))
+        ⊎ ((i : ℕ) (x : Float) → get_elem? xs i ≡ some x → F.is_nan x ≡ false)
+  any_nan [] = inr λ i x never. absurd (grind only never)
+  any_nan (x ∷ rest) = elim (any_nan rest) [
+    | inl (i, v, at, h) ↦ inl (suc i, v, at, h)
+    | inr none ↦ elim (bool_cases (F.is_nan x)) [
+        | inl h ↦ inl (0, x, refl, h)
+        | inr h ↦ inr (go x h none)
+      ]
+  ]
+    where
+      bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+      bool_cases true = inl refl
+      bool_cases false = inr refl
+
+      go : (x : Float) → F.is_nan x ≡ false
+          → ((i : ℕ) (x : Float) → get_elem? rest i ≡ some x → F.is_nan x ≡ false)
+          → (i : ℕ) (v : Float) → get_elem? (x ∷ rest) i ≡ some v → F.is_nan v ≡ false
+      go x h none zero v at = let same : x ≡ v = grind only at in ap F.is_nan (sym same) ∙ h
+      go x h none (suc i) v at = none i v at
+
+  top_only : (m : Float) → F.le (inf false) m ≡ true → m ≡ inf false
+  top_only (inf false) _ = refl
+  top_only (inf true) h = absurd (false≢true h)
+  top_only (fin _ _ _) h = absurd (false≢true h)
+  top_only (nan _ _ _) h = absurd (false≢true h)
+
+  -- Where the entry at i is a NaN, or is the infinity that is the largest entry too
+  at_nan : (i : ℕ) (x : Float) → get_elem? xs i ≡ some x
+      → (F.is_nan x ≡ true) ⊎ ((b : Bool) × (x ≡ inf b) × (m ≡ inf b))
+      → (k : ℕ) (z : Float) → get_elem? zs k ≡ some z → F.is_nan z ≡ true
+  at_nan i x at why =
+      let (y, out) = has_some ys i (omega only (at_bound xs i at, filled.0)) in
+      let it = filled.1 i x y at out in
+      spreads i y out (elim why [
+        | inl h ↦ power_of_nan m x y h it
+        | inr (b, x_is, m_is) ↦
+            power_of_infinite b y (subst (λ m. IsPower m (inf b) y) m_is (subst (λ x. IsPower m x y) x_is it))
+      ])
+
+  pub gives_nans : GivesNans xs zs
+  gives_nans none k z result = elim (any_nan xs) [
+    | inl (i, x, at, h) ↦ at_nan i x at (inl h) k z result
+    | inr numbers ↦
+        let (above, member) = max_is numbers in
+        elim none [
+          | inl (i, x, at, inl h) ↦ at_nan i x at (inl h) k z result
+          | inl (i, x, at, inr top) ↦
+              at_nan i x at (inr (false, top, top_only m (subst (λ x. F.le x m ≡ true) top (above i x at)))) k z result
+          | inr masked ↦
+              let (x, at) = has_some xs k (omega only (at_bound zs k result, scaled.0, filled.0)) in
+              let bottom : m ≡ inf true = elim member [ inl is ↦ is | inr (j, there) ↦ masked j m there ] in
+              at_nan k x at (inr (true, masked k x at, bottom)) k z result
+        ]
+  ]
+
+  -- ---- The contract
+
+  pub is_softmax : IsSoftmax xs zs
+  unfolding N
+  is_softmax =
+      (scaled.0 ∙ filled.0,
+        λ row i x z at result.
+          let (y, out) = has_some ys i (omega only (at_bound xs i at, filled.0)) in
+          let (unital, near) = each_power row i x y at out in
+          let (_, _, r_fin, R0, R1, _) = r_facts row in
+          let it = scaled.1 i y z out result in
+          let (z_fin, Z0, Z1, end) = product y r z unital r_fin R0 R1 it in
+          let (t0, t1) = t_between row i x at in
+          let (w0, w1) = w_between row in
+          let share =
+            Shares.share_near (t row x) (w row) (real y) (real r) (real z) _ (N row) t0 t1 w0 w1 (rat_nonneg _ unital.2)
+              (rat_nonneg _ R0) (rat_mono _ _ R1) (N0 row) (N1 row) refl near (r_near row) end in
+          (z_fin, Z0, Z1, in_clause row x z
+              (subst (λ v. Off
+                  ((rat (1 // (2 ^ 22)) + rat (1 // (2 ^ 34)) + whole (length xs) * rat (1 // (2 ^ 51))) * v
+                    + rat (1 // (2 ^ 148)))
+                  (real z) v)
+                (exact row x) share),
+            λ masked.
+              masked_product r z r_fin (r_positive row)
+                (it ∙ ap (λ y. F.mul binary32 y r)
+                  (power_of_masked m y (m_held row) (m_fin row) (subst (λ x. IsPower m x y) masked (filled.1 i x y at out))))))
+    where
+      in_clause : (row : Row xs) (x z : Float)
+          → Off
+              ((rat (1 // (2 ^ 22)) + rat (1 // (2 ^ 34)) + whole (length xs) * rat (1 // (2 ^ 51))) * softmax xs row x
+                + rat (1 // (2 ^ 148)))
+              (real z) (softmax xs row x)
+          → abs (real z - softmax xs row x) ≤ rat (relative (length xs)) * softmax xs row x + rat absolute
+      in_clause row x z h =
+          subst (λ c. abs (real z - softmax xs row x) ≤ c * softmax xs row x + rat absolute) (sym (relative_is (length xs)))
+            (Off-abs _ _ _ h)
+
+-- The exact softmax of a row sums to 1, so the results sum to nearly that.
+pub sums_to_one : (xs zs : List Float) → IsSoftmax xs zs → SumsToOne xs zs
+unfolding softmax
+sums_to_one xs zs (same, each) row =
+    let i = inv (total xs) (inr (total-pos xs row)) in
+    let whole_is : sum (softmax xs row) xs ≡ 𝟙 =
+      sum_scaled weight (softmax xs row) i xs (λ _ _ _. refl) ∙ mul-inv _ _ in
+    let it = sums_off (softmax xs row) real (rat (relative (length xs))) (rat absolute) xs zs same
+      λ j x z at result. back _ _ _ (of_abs_le _ _ (each row j x z at result).3) in
+    Off-abs _ _ _ (go _ _ _ _ whole_is it)
+  where
+    back : (z v e : ℝ) → (neg e ≤ z - v) × (z - v ≤ e) → Off e z v
+    back z v e h = (lin (h.1) (reify atom) unfold follows in tt, lin (h.0) (reify atom) unfold follows in tt)
+
+    go : (S V c a : ℝ) → V ≡ 𝟙 → Off (c * V + a) S V → Off (c + a) S 𝟙
+    go S V c a e h = subst (λ v. Off (v + a) S 𝟙) (one_times c) (subst (λ V. Off (c * V + a) S V) e h)
+      where
+        one_times : (c : ℝ) → c * 𝟙 ≡ c
+        one_times c = to_≡ (lin (nothing tt) (reify atom) unfold follows in tt)

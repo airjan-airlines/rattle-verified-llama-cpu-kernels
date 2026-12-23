@@ -1,0 +1,143 @@
+-- What `dot_q4_k` and `dot_q6_k` promise, in terms of their two inputs: the bytes of a row of weights, as a GGUF file
+-- holds them, and the f32 activations. The numbers that the bytes stand for are those of the `dequantize` kernels'
+-- specs (`Format4.exact`, `Format6.exact`), and are exact.
+pub mod Half
+pub mod Quantize
+pub mod Dot4
+pub mod Dot6
+pub mod Format4
+pub mod Format6
+pub use Rattle.mul_row.specs.Half as half
+pub use Rattle.mul_row.specs.Quantize as quantize
+pub use Rattle.mul_row.specs.Dot4 as dot4
+pub use Rattle.mul_row.specs.Dot6 as dot6
+pub use Rattle.mul_row.specs.Format4 as format4
+pub use Rattle.mul_row.specs.Format6 as format6
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌/◌, ◌<◌ as ◌<ℕ◌, ◌^◌
+from Rattle.mul_row.specs.Dot4 use gamma, rational, total
+from Rattle.mul_row.specs.Half use value
+from Rattle.mul_row.types use BlockQ4K, BlockQ6K, BlockQ8K
+from RattleFloats.Value use HasVal, IsFinite, val
+from RattleIeee.Float use Float, fin
+from RattleIntegers.Integer use pos
+from native.List use get_elem?, get_or, length
+from native.Rat use max
+from reals.Rational.Rat use abs, nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from std.Bool use false
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The number that activation i stands for
+abbrev pub float_at : List Float → ℕ → ℚ
+float_at x i = val (get_or x i (fin false 0 (pos 0)))
+
+-- The exact dot product: the sum of weight(i) * x(i) over all i. (`total f n` is f(0) + ... + f(n - 1).)
+abbrev pub dot : (ℕ → ℚ) → List Float → ℚ
+dot weight x = total (λ i. weight i * float_at x i) (length x)
+
+-- ---- The precondition on x
+
+-- Each activation is finite, and at most 2^70 (1.2e21) in size.
+abbrev pub IsSized : List Float → Type 0
+IsSized x = (i : ℕ) (v : Float) → get_elem? x i ≡ some v → IsFinite v × abs (val v) ≤ nat (2 ^ 70)
+
+-- ---- What the 8 bits lose
+
+abbrev pub largest : (ℕ → ℚ) → ℕ → ℚ
+largest f zero = 𝟘
+largest f (suc n) = max (largest f n) (f n)
+
+-- The largest |x(i)| in block b
+unfoldable pub peak : List Float → ℕ → ℚ
+peak x b = largest (λ k. abs (float_at x (256 *ℕ b +ℕ k))) 256
+
+-- How far activation i can be from its 8-bit quant times the scale: half a step, where a step is peak / 127, with a part
+-- of 2^-13 more for the roundings of the scale; and 3.8e-37, for blocks so small that they become zeros.
+abbrev pub slip : List Float → ℕ → ℚ
+slip x i = peak x (i / 256) * (1 // 254 * (𝟙 + 1 // (2 ^ 13))) + 127 // (2 ^ 128)
+
+-- What that makes of the dot product: the sum of |weight(i)| * slip(i)
+abbrev pub quantization : (ℕ → ℚ) → List Float → ℚ
+quantization weight x = total (λ i. abs (weight i) * slip x i) (length x)
+
+-- ---- What the float operations lose
+
+-- `mass i` is |weight(i)|, or for q4_K, whose weights are differences, |d * scale * quant| + |dmin * min|.
+-- With n blocks: gamma(n + k) * (the sum of mass(i) * (|x(i)| + slip(i))) + under(n)
+abbrev pub rounding : (k : ℕ) (under : ℕ → ℚ) (mass : ℕ → ℚ) → List Float → ℚ
+rounding k under mass x =
+    gamma (length x / 256 +ℕ k) * total (λ i. mass i * (abs (float_at x i) + slip x i)) (length x)
+    + under (length x / 256)
+
+abbrev pub IsNearDot : (k : ℕ) (under : ℕ → ℚ) (weight mass : ℕ → ℚ) → List Float → Float → Type 0
+IsNearDot k under weight mass x r =
+    IsFinite r × abs (val r - dot weight x) ≤ quantization weight x + rounding k under mass x
+
+-- ---- The first stage: the same against the quantized activations, whose own error isn't in it
+
+-- Activation i as the blocks y have it: their scale times the quant
+abbrev pub decoded : List BlockQ8K → ℕ → ℚ
+decoded y i =
+    let b = get_or y (i / 256) (record { d = fin false 0 (pos 0); qs = List.[]; bsums = List.[] }) in
+    val b.d * rational (get_or b.qs (i % 256) (pos 0))
+
+abbrev pub IsNearDecoded : (k : ℕ) (under : ℕ → ℚ) (weight mass : ℕ → ℚ) → List BlockQ8K → Float → Type 0
+IsNearDecoded k under weight mass y r =
+    IsFinite r
+    × abs (val r - total (λ i. weight i * decoded y i) (256 *ℕ length y))
+      ≤ gamma (length y +ℕ k) * total (λ i. mass i * abs (decoded y i)) (256 *ℕ length y) + under (length y)
+
+-- ---- q4_K
+
+mod _ (w : List ℕ) where
+  abbrev pub weight4 : ℕ → ℚ
+  weight4 = Format4.exact w
+
+  abbrev pub mass4 : ℕ → ℚ
+  mass4 i =
+      let at = i / 256 *ℕ 144 in let k = i % 256 in
+      abs (value (Format4.d w at) * nat (Format4.scale w at (k / 32)) * nat (Format4.quant w at k))
+      + abs (value (Format4.dmin w at) * nat (Format4.min_of w at (k / 32)))
+
+  -- b holds the parts of the block in the 144 bytes from `at` on, with its halves decoded.
+  pub record Holds4 (at : ℕ) (b : BlockQ4K) : Type 0 where
+    pub scales : (i : ℕ) → i <ℕ 12 → get_or b.scales i 0 ≡ Format4.byte w at (4 +ℕ i)
+    pub qs : (i : ℕ) → i <ℕ 128 → get_or b.qs i 0 ≡ Format4.byte w at (16 +ℕ i)
+    pub d : HasVal b.d (value (Format4.d w at))
+    pub dmin : HasVal b.dmin (value (Format4.dmin w at))
+
+  abbrev pub AllHold4 : List BlockQ4K → Type 0
+  AllHold4 blocks = (b : ℕ) (it : BlockQ4K) → get_elem? blocks b ≡ some it → Holds4 (b *ℕ 144) it
+
+  abbrev pub IsNearQuantized4 : List BlockQ8K → Float → Type 0
+  IsNearQuantized4 = IsNearDecoded 4 Dot4.tiny weight4 mass4
+
+  -- The contract of `dot_q4_k`
+  abbrev pub IsDot4 : List Float → Float → Type 0
+  IsDot4 = IsNearDot 4 Dot4.tiny weight4 mass4
+
+-- ---- q6_K
+
+  abbrev pub weight6 : ℕ → ℚ
+  weight6 = Format6.exact w
+
+  abbrev pub mass6 : ℕ → ℚ
+  mass6 i = abs (weight6 i)
+
+  pub record Holds6 (at : ℕ) (b : BlockQ6K) : Type 0 where
+    pub ql : (i : ℕ) → i <ℕ 128 → get_or b.ql i 0 ≡ Format6.byte w at i
+    pub qh : (i : ℕ) → i <ℕ 64 → get_or b.qh i 0 ≡ Format6.byte w at (128 +ℕ i)
+    pub scales : (i : ℕ) → i <ℕ 16 → rational (get_or b.scales i (pos 0)) ≡ Format6.signed_byte (Format6.byte w at (192 +ℕ i))
+    pub d : HasVal b.d (value (Format6.d w at))
+
+  abbrev pub AllHold6 : List BlockQ6K → Type 0
+  AllHold6 blocks = (b : ℕ) (it : BlockQ6K) → get_elem? blocks b ≡ some it → Holds6 (b *ℕ 210) it
+
+  abbrev pub IsNearQuantized6 : List BlockQ8K → Float → Type 0
+  IsNearQuantized6 = IsNearDecoded 3 Dot6.tiny weight6 mass6
+
+  -- The contract of `dot_q6_k`
+  abbrev pub IsDot6 : List Float → Float → Type 0
+  IsDot6 = IsNearDot 3 Dot6.tiny weight6 mass6

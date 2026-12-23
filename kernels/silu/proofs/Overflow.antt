@@ -1,0 +1,91 @@
+-- A rounding to f32 with no range to prove: it has the value `fl`, or it is the infinity on the right side.
+-- Nothing here is about SiLU. The lemmas on fractions are copied from `kernels/elementwise/proofs/Values.antt`.
+from Prim.Native.Nat use ℕ, ◌*◌ as ◌*ℕ◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFloats.Ieee use Float, binary32, inf, low, mul, round
+from RattleFloats.Proofs.FloatOps use HasVal-of_HasValue, mul_made
+from RattleFloats.Proofs.Fractions use //_mono, //_pos, //_same, add-//
+from RattleFloats.Proofs.Rounding use fl-neg, fl_of_nonneg, grid_of-//
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Support.Numbers use pow_pos
+from RattleFloats.Support.Scale use grid, overflow
+from RattleFloats.Value use HasVal, IsFinite, fl, signed, val
+from RattleSep.Proofs.Ieee.Exact use units_val
+from RattleSep.Proofs.Ieee.Kept use drop, kept
+from native.Bool use ltb
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌//◌, ◌≤◌ as ◌≤ℚ◌, ◌<◌ as ◌<ℚ◌
+from reals.Rational.RatLaws use //_nonneg
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+abbrev pub limit : ℚ
+limit = nat (2 ^ 128)
+
+abbrev pub Rounds : ℚ → Float → Type 0
+Rounds q z =
+    ((neg limit <ℚ fl binary32 q) × (fl binary32 q <ℚ limit) × HasVal z (fl binary32 q))
+    ⊎ (((limit ≤ℚ fl binary32 q) × (z ≡ inf false))
+      ⊎ ((fl binary32 q ≤ℚ neg limit) × (z ≡ inf true)))
+
+fl_fraction : (a c : ℕ) → 0 < c → fl binary32 (a // c) ≡ grid binary32 a c // (2 ^ low binary32)
+fl_fraction a c positive =
+    fl_of_nonneg binary32 _ (//_nonneg a c)
+    ∙ ap (λ (n : ℕ). n // (2 ^ low binary32)) (grid_of-// binary32 a c positive)
+
+limit_is : overflow binary32 // (2 ^ low binary32) ≡ limit
+limit_is = //_same _ _ _ _ (pow_pos (low binary32)) omega omega
+
+grid_under : (g : ℕ) → g < overflow binary32 → g // (2 ^ low binary32) <ℚ limit
+grid_under g under =
+    let next : g + 1 ≤ overflow binary32 = omega only under in
+    lin (//_mono (g + 1) _ (2 ^ low binary32) next & add-// g 1 (2 ^ low binary32)
+        & //_pos 1 (2 ^ low binary32) omega (pow_pos (low binary32)) & limit_is) (reify atom) unfold follows in tt
+
+grid_over : (g : ℕ) → overflow binary32 ≤ g → limit ≤ℚ g // (2 ^ low binary32)
+grid_over g over =
+    lin (//_mono _ _ (2 ^ low binary32) over & limit_is) (reify atom) unfold follows in tt
+
+round_over : (s : Bool) (a c : ℕ) → overflow binary32 ≤ grid binary32 a c → round binary32 s a c ≡ inf s
+round_over s a c over =
+    let refused : ltb (grid binary32 a c) (overflow binary32) ≡ false = grind_qf only over in
+    rw refused refl
+
+round_under : (s : Bool) (a c : ℕ) → grid binary32 a c < overflow binary32
+    → HasVal (round binary32 s a c) (signed s (grid binary32 a c // (2 ^ low binary32)))
+round_under s a c under =
+    HasVal-of_HasValue _ s _ _ (pow_pos (low binary32)) (
+      units_val binary32 s (kept 24 (a *ℕ 2 ^ low binary32) c) (drop 24 (a *ℕ 2 ^ low binary32) c) under)
+
+abbrev size_of : (a c : ℕ) → ℚ
+size_of a c = grid binary32 a c // (2 ^ low binary32)
+
+pub rounds_of_round : (s : Bool) (a c : ℕ) → 0 < c → Rounds (signed s (a // c)) (round binary32 s a c)
+rounds_of_round false a c positive =
+    let is = fl_fraction a c positive in
+    let nonneg : 𝟘 ≤ℚ size_of a c = //_nonneg _ _ in
+    let cases : (grid binary32 a c < overflow binary32) ⊎ (overflow binary32 ≤ grid binary32 a c) = omega in
+    elim cases [
+      | inl under ↦
+          let less = grid_under _ under in
+          inl (lin (is & nonneg & less) (reify atom) unfold follows in tt,
+            lin (is & less) (reify atom) unfold follows in tt,
+            subst (HasVal (round binary32 false a c)) (sym is) (round_under false a c under))
+      | inr over ↦ inr (inl (lin (is & grid_over _ over) (reify atom) unfold follows in tt, round_over false a c over))
+    ]
+rounds_of_round true a c positive =
+    let is = fl-neg binary32 (a // c) ∙ ap neg (fl_fraction a c positive) in
+    let nonneg : 𝟘 ≤ℚ size_of a c = //_nonneg _ _ in
+    let cases : (grid binary32 a c < overflow binary32) ⊎ (overflow binary32 ≤ grid binary32 a c) = omega in
+    elim cases [
+      | inl under ↦
+          let less = grid_under _ under in
+          inl (lin (is & less) (reify atom) unfold follows in tt,
+            lin (is & nonneg & less) (reify atom) unfold follows in tt,
+            subst (HasVal (round binary32 true a c)) (sym is) (round_under true a c under))
+      | inr over ↦ inr (inr (lin (is & grid_over _ over) (reify atom) unfold follows in tt, round_over true a c over))
+    ]
+
+pub mul_rounds : (x y : Float) → IsFinite x → IsFinite y → Rounds (val x *ℚ val y) (mul binary32 x y)
+mul_rounds x y x_fin y_fin =
+    let (s, a, c, positive, is_round, value) = mul_made binary32 x y x_fin y_fin in
+    subst₂ Rounds (sym value) (sym is_round) (rounds_of_round s a c positive)

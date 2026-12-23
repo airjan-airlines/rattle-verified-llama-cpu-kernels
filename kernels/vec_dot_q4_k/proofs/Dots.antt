@@ -1,0 +1,189 @@
+-- The real dot product of a block, from its two integer sums.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌
+from Rattle.vec_dot_q4_k.specs use
+    Each, HasSums, activation, block_dot, block_size, dot, row, min_of, mins_sum, quant, quants_sum, rational,
+    scale, size, sum, total, weight
+from Rattle.vec_dot_q4_k.types use BlockQ4K, BlockQ8K
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from RattleIntegers.Integer use magnitude, negative_part, negsuc, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌
+from RattleIntegers.Proofs.Integer use integers, positive_part-mul, negative_part-mul
+from native.List use get_elem?, get_or, length, length-take, take
+from native.Nat use div-add-mod
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, nat-add, nat-mul, nat_mono, ℚ_algebra
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Whole numbers among the rationals
+
+parts : (z : ℤ) → rational z ≡ nat (positive_part z) - nat (negative_part z)
+parts (pos n) = ring (reify atom) unfold alike in tt
+parts (negsuc n) = ring (reify atom) unfold alike in tt
+
+pub rational-add : (a b : ℤ) → rational (a +ℤ b) ≡ rational a + rational b
+rational-add a b =
+    let sums : positive_part (a +ℤ b) N.+ (negative_part a N.+ negative_part b) ≡ negative_part (a +ℤ b) N.+ (positive_part a N.+ positive_part b) = omega integers in
+    let real = sym (nat-add (positive_part (a +ℤ b)) (negative_part a N.+ negative_part b)) ∙ ap nat sums ∙ nat-add (negative_part (a +ℤ b)) (positive_part a N.+ positive_part b) in
+    lin (parts (a +ℤ b) & parts a & parts b & real & nat-add (negative_part a) (negative_part b) & nat-add (positive_part a) (positive_part b)) (reify atom) unfold follows in tt
+
+products : (a b c d : ℕ) → nat (a N.* b N.+ c N.* d) ≡ nat a * nat b + nat c * nat d
+products a b c d = nat-add (a N.* b) (c N.* d) ∙ λ i. nat-mul a b i + nat-mul c d i
+
+expand : (p n q m : ℚ) → (p * q + n * m) - (p * m + n * q) ≡ (p - n) * (q - m)
+expand p n q m = ring (reify atom) unfold alike in tt
+
+pub rational-mul : (a b : ℤ) → rational (a *ℤ b) ≡ rational a * rational b
+rational-mul a b =
+    let above = ap nat (positive_part-mul a b) ∙ products (positive_part a) (positive_part b) (negative_part a) (negative_part b) in
+    let below = ap nat (negative_part-mul a b) ∙ products (positive_part a) (negative_part b) (negative_part a) (positive_part b) in
+    parts (a *ℤ b) ∙ (λ i. above i - below i)
+    ∙ expand (nat (positive_part a)) (nat (negative_part a)) (nat (positive_part b)) (nat (negative_part b))
+    ∙ λ i. sym (parts a) i * sym (parts b) i
+
+pub rational-sum : (f : ℕ → ℤ) (n : ℕ) → rational (sum f n) ≡ total (λ i. rational (f i)) n
+rational-sum f zero = refl
+rational-sum f (suc n) = rational-add (sum f n) (f n) ∙ ap (λ x. x + rational (f n)) (rational-sum f n)
+
+-- ---- Sums
+
+pub total-ext : (f g : ℕ → ℚ) (n : ℕ) → ((i : ℕ) → N.◌<◌ i n → f i ≡ g i) → total f n ≡ total g n
+total-ext f g zero h = refl
+total-ext f g (suc n) h = λ j. total-ext f g n (λ i l. h i omega) j + h n omega j
+
+pub sum-ext : (f g : ℕ → ℤ) (n : ℕ) → ((i : ℕ) → N.◌<◌ i n → f i ≡ g i) → sum f n ≡ sum g n
+sum-ext f g zero h = refl
+sum-ext f g (suc n) h = λ j. sum-ext f g n (λ i l. h i omega) j +ℤ h n omega j
+
+pub total-combine : (a b : ℚ) (f g : ℕ → ℚ) (n : ℕ) → total (λ i. a * f i - b * g i) n ≡ a * total f n - b * total g n
+total-combine a b f g zero = ring (reify atom) unfold alike in tt
+total-combine a b f g (suc n) =
+    ap (λ x. x + (a * f n - b * g n)) (total-combine a b f g n) ∙ ring (reify atom) unfold alike in tt
+
+pub total-scale : (a : ℚ) (f : ℕ → ℚ) (n : ℕ) → total (λ i. a * f i) n ≡ a * total f n
+total-scale a f zero = ring (reify atom) unfold alike in tt
+total-scale a f (suc n) = ap (λ x. x + a * f n) (total-scale a f n) ∙ ring (reify atom) unfold alike in tt
+
+pub total-append : (f : ℕ → ℚ) (m n : ℕ) → total f (m N.+ n) ≡ total f m + total (λ i. f (m N.+ i)) n
+total-append f m zero = ap (total f) (let it : m N.+ 0 ≡ m = omega in it) ∙ ring (reify atom) unfold alike in tt
+total-append f m (suc n) =
+    ap (total f) (let it : m N.+ suc n ≡ suc (m N.+ n) = omega in it)
+    ∙ ap (λ x. x + f (m N.+ n)) (total-append f m n) ∙ ring (reify atom) unfold alike in tt
+
+-- A sum of n groups of w
+pub total-groups : (f : ℕ → ℚ) (w n : ℕ) → total f (w N.* n) ≡ total (λ j. total (λ k. f (w N.* j N.+ k)) w) n
+total-groups f w zero = ap (total f) (let it : w N.* 0 ≡ 0 = omega in it)
+total-groups f w (suc n) =
+    ap (total f) (let it : w N.* suc n ≡ w N.* n N.+ w = omega in it)
+    ∙ total-append f (w N.* n) w ∙ ap (λ x. x + total (λ k. f (w N.* n N.+ k)) w) (total-groups f w n)
+
+-- ---- One block
+
+mod _ (x : BlockQ4K) (y : BlockQ8K) where
+  abbrev q8 : ℕ → ℚ
+  q8 i = rational (get_or y.qs i (pos 0))
+
+  abbrev left : ℕ → ℚ
+  left i = nat (scale x.scales (i N./ 32)) * (nat (quant x.qs i) * q8 i)
+
+  abbrev right : ℕ → ℚ
+  right i = nat (min_of x.scales (i N./ 32)) * q8 i
+
+  left_is : rational (quants_sum x.scales x.qs y.qs) ≡ total left 256
+  left_is =
+      rational-sum (λ i. pos (scale x.scales (i N./ 32)) *ℤ (pos (quant x.qs i) *ℤ get_or y.qs i (pos 0))) 256
+      ∙ total-ext _ left 256 λ i _.
+        rational-mul (pos (scale x.scales (i N./ 32))) (pos (quant x.qs i) *ℤ get_or y.qs i (pos 0))
+        ∙ ap (λ z. nat (scale x.scales (i N./ 32)) * z) (rational-mul (pos (quant x.qs i)) (get_or y.qs i (pos 0)))
+
+  -- Each bsum is the sum of 16 quants, which share one min.
+  right_is : HasSums y → rational (mins_sum x.scales y.bsums) ≡ total right 256
+  right_is sums =
+      rational-sum (λ j. pos (min_of x.scales (j N./ 2)) *ℤ get_or y.bsums j (pos 0)) 16
+      ∙ total-ext _ (λ j. total (λ k. right (16 N.* j N.+ k)) 16) 16 group
+      ∙ sym (total-groups right 16 16)
+    where
+      group : (j : ℕ) → N.◌<◌ j 16
+          → rational (pos (min_of x.scales (j N./ 2)) *ℤ get_or y.bsums j (pos 0)) ≡ total (λ k. right (16 N.* j N.+ k)) 16
+      group j l =
+          rational-mul (pos (min_of x.scales (j N./ 2))) (get_or y.bsums j (pos 0))
+          ∙ ap (λ z. nat (min_of x.scales (j N./ 2)) * z)
+            (ap rational (sums j l) ∙ rational-sum (λ k. get_or y.qs (16 N.* j N.+ k) (pos 0)) 16)
+          ∙ sym (total-scale (nat (min_of x.scales (j N./ 2))) (λ k. q8 (16 N.* j N.+ k)) 16)
+          ∙ total-ext _ (λ k. right (16 N.* j N.+ k)) 16
+            λ k m. ap (λ (h : ℕ). nat (min_of x.scales h) * q8 (16 N.* j N.+ k))
+              (let it : j N./ 2 ≡ (16 N.* j N.+ k) N./ 32 = omega in it)
+
+  pub block_dot_is : HasSums y
+      → block_dot x y
+        ≡ val x.d * val y.d * rational (quants_sum x.scales x.qs y.qs)
+          - val x.dmin * val y.d * rational (mins_sum x.scales y.bsums)
+  block_dot_is sums =
+      total-ext (λ i. weight x i * activation y i) (λ i. (val x.d * val y.d) * left i - (val x.dmin * val y.d) * right i) 256
+        (λ i _. ring (reify atom) unfold alike in tt)
+      ∙ total-combine (val x.d * val y.d) (val x.dmin * val y.d) left right 256
+      ∙ λ i. val x.d * val y.d * sym left_is i - val x.dmin * val y.d * sym (right_is sums) i
+
+-- ---- Rows
+
+before : (a : ℚ) → 𝟘 + a ≡ a
+before a = ring (reify atom) unfold alike in tt
+
+swap : (a : ℚ) → a + 𝟘 ≡ 𝟘 + a
+swap a = ring (reify atom) unfold alike in tt
+
+regroup : (a b c : ℚ) → a + (b + c) ≡ a + b + c
+regroup a b c = ring (reify atom) unfold alike in tt
+
+pub row-snoc : (f : BlockQ4K → BlockQ8K → ℚ) (xs : List BlockQ4K) (ys : List BlockQ8K) (x : BlockQ4K) (y : BlockQ8K)
+    → length xs ≡ length ys → row f (xs ++ [ x ]) (ys ++ [ y ]) ≡ row f xs ys + f x y
+row-snoc f [] [] x y same = swap (f x y)
+row-snoc f [] (_ ∷ _) x y same = absurd omega
+row-snoc f (_ ∷ _) [] x y same = absurd omega
+row-snoc f (a ∷ xs) (b ∷ ys) x y same =
+    ap (λ z. f a b + z) (row-snoc f xs ys x y omega) ∙ regroup (f a b) (row f xs ys) (f x y)
+
+take_at : {A : Type 0} (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ some x → take (suc i) l ≡ take i l ++ [ x ]
+take_at [] i x e = grind
+take_at (y ∷ l) zero x e = grind
+take_at (y ∷ l) (suc i) x e = ap (λ r. y ∷ r) (take_at l i x e)
+
+-- One more block of two rows of one length
+pub row-next : (f : BlockQ4K → BlockQ8K → ℚ) (xs : List BlockQ4K) (ys : List BlockQ8K) (i : ℕ) (x : BlockQ4K) (y : BlockQ8K)
+    → length xs ≡ length ys → get_elem? xs i ≡ some x → get_elem? ys i ≡ some y
+    → row f (take (i N.+ 1) xs) (take (i N.+ 1) ys) ≡ row f (take i xs) (take i ys) + f x y
+row-next f xs ys i x y same e h =
+    ap (λ (k : ℕ). row f (take k xs) (take k ys)) (let it : i N.+ 1 ≡ suc i = omega in it)
+    ∙ (λ j. row f (take_at xs i x e j) (take_at ys i y h j))
+    ∙ row-snoc f (take i xs) (take i ys) x y
+      (length-take i xs ∙ ap (min i) same ∙ sym (length-take i ys))
+
+abbrev pub quants_part : BlockQ4K → BlockQ8K → ℚ
+quants_part x y = val x.d * val y.d * rational (quants_sum x.scales x.qs y.qs)
+
+abbrev pub mins_part : BlockQ4K → BlockQ8K → ℚ
+mins_part x y = val x.dmin * val y.d * rational (mins_sum x.scales y.bsums)
+
+pub dot_split : (xs : List BlockQ4K) (ys : List BlockQ8K) → Each HasSums ys
+    → dot xs ys ≡ row quants_part xs ys + neg (row mins_part xs ys)
+dot_split [] _ h = ring (reify atom) unfold alike in tt
+dot_split (_ ∷ _) [] h = ring (reify atom) unfold alike in tt
+dot_split (x ∷ xs) (y ∷ ys) h =
+    (λ i. block_dot_is x y (h 0 y refl) i + dot_split xs ys (λ j z e. h (suc j) z e) i)
+    ∙ shuffle (quants_part x y) (mins_part x y) (row quants_part xs ys) (row mins_part xs ys)
+  where
+    shuffle : (a b c d : ℚ) → a - b + (c + neg d) ≡ a + c + neg (b + d)
+    shuffle a b c d = ring (reify atom) unfold alike in tt
+
+pub size_split : (xs : List BlockQ4K) (ys : List BlockQ8K)
+    → size xs ys ≡ row (λ x y. abs (quants_part x y)) xs ys + row (λ x y. abs (mins_part x y)) xs ys
+size_split [] _ = ring (reify atom) unfold alike in tt
+size_split (_ ∷ _) [] = ring (reify atom) unfold alike in tt
+size_split (x ∷ xs) (y ∷ ys) =
+    ap (λ z. block_size x y + z) (size_split xs ys)
+    ∙ shuffle (abs (quants_part x y)) (abs (mins_part x y)) (row (λ x y. abs (quants_part x y)) xs ys) (row (λ x y. abs (mins_part x y)) xs ys)
+  where
+    shuffle : (a b c d : ℚ) → a + b + (c + d) ≡ a + c + (b + d)
+    shuffle a b c d = ring (reify atom) unfold alike in tt

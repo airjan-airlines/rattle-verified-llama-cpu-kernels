@@ -1,0 +1,127 @@
+-- What RMSNorm is over the reals, and how near a float has to be to it.
+from Prim.Native.Nat use ℕ, ◌^◌, ◌≤◌ as ◌≤ℕ◌
+from RattleFloats.Rounds use real
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Float use Float
+from native.List use get_elem?, length
+from reals.Analysis.Sqrt use inv_sqrt
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, rat, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, 𝟘, ◌//◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The exact sum of the squares
+abbrev pub squares : List Float → ℚ
+squares [] = 𝟘
+squares (x ∷ xs) = Q.◌+◌ (Q.◌*◌ (val x) (val x)) (squares xs)
+
+-- (Σ x²) / n + eps, exactly. It is a rational number, since every float is one.
+abbrev pub radicand : (xs : List Float) (eps : Float) → ℚ
+radicand xs eps = Q.◌+◌ (Q.◌*◌ (squares xs) (1 // length xs)) (val eps)
+
+-- x / √((Σ x²) / n + eps), with the real numbers' own square root. `inv_sqrt q` is 1 / √q for each q above 0, and
+-- `Row` below lets no other q in.
+abbrev pub normal : (xs : List Float) (eps x : Float) → ℝ
+normal xs eps x = real x * inv_sqrt (radicand xs eps)
+
+-- r is a finite float, at most relative * |y| + absolute from the real number y
+abbrev pub Near : (relative absolute : ℚ) → ℝ → Float → Type 0
+Near relative absolute y r =
+    IsFinite r × (abs (real r - y) ≤ rat relative * abs y + rat absolute)
+
+-- Half the least subnormal f32, which the last rounding costs. The rest is what f64 adds.
+abbrev pub absolute : ℚ
+absolute = Q.◌+◌ (1 // (2 ^ 150)) (1 // (2 ^ 700))
+
+-- In f64: 2^-24 for the last rounding, and (n + 10) 2^-54 for all else
+abbrev pub relative : ℕ → ℚ
+relative n = Q.◌+◌ (1 // (2 ^ 24)) (Q.◌*◌ (Q.◌+◌ (nat n) (nat 10)) (1 // (2 ^ 54)))
+
+abbrev pub AllFinite : List Float → Type 0
+AllFinite xs = (i : ℕ) (x : Float) → get_elem? xs i ≡ some x → IsFinite x
+
+-- A row that can be normalized: 1 to 2^20 finite numbers, a finite eps of at least 0, and not all of them 0
+abbrev pub Row : (xs : List Float) (eps : Float) → Type 0
+Row xs eps =
+    (1 ≤ℕ length xs) × (length xs ≤ℕ 2 ^ 20) × AllFinite xs × IsFinite eps × Q.◌≤◌ 𝟘 (val eps)
+    × Q.◌<◌ 𝟘 (radicand xs eps)
+
+-- As many results as arguments, and each belongs to the argument at its index.
+abbrev pub EachNormal : (xs : List Float) (eps : Float) (ys : List Float) → Type 0
+EachNormal xs eps ys =
+    (length ys ≡ length xs)
+    × ((i : ℕ) (x y : Float)
+      → get_elem? xs i ≡ some x
+      → get_elem? ys i ≡ some y
+      → Near (relative (length xs)) absolute (normal xs eps x) y)
+
+-- ---- What the loop over y may know of the scale, which `inverse_rms` promises and the proofs use
+
+abbrev pub inverse_error : ℕ → ℚ
+inverse_error n = Q.◌*◌ (Q.◌+◌ (nat n) (15 // 2)) (1 // (2 ^ 54))
+
+abbrev pub IsInverse : (xs : List Float) (eps scale : Float) → Type 0
+IsInverse xs eps c =
+    IsFinite c
+    × (abs (real c - inv_sqrt (radicand xs eps))
+      ≤ rat (inverse_error (length xs)) * inv_sqrt (radicand xs eps))
+
+-- ---- With upstream's own steps, most of them in f32
+
+-- 4.5 roundings of 2^-24 (half of three under the root, and three after it), what their products add, and n / 2
+-- roundings of the f64 sum
+abbrev pub relative_f32 : ℕ → ℚ
+relative_f32 n =
+    Q.◌+◌ (Q.◌+◌ (9 // (2 ^ 25)) (1 // (2 ^ 40))) (Q.◌*◌ (nat n) (1 // (2 ^ 54)))
+
+abbrev pub absolute_f32 : ℚ
+absolute_f32 = 1 // (2 ^ 150)
+
+-- The f32 squares must not overflow, and what they lose near 0 must be small beside the radicand.
+abbrev pub RowF32 : (xs : List Float) (eps : Float) → Type 0
+RowF32 xs eps =
+    (1 ≤ℕ length xs) × (length xs ≤ℕ 2 ^ 20) × AllFinite xs
+    × ((i : ℕ) (x : Float) → get_elem? xs i ≡ some x → Q.◌≤◌ (Q.abs (val x)) (nat (2 ^ 63)))
+    × IsFinite eps × Q.◌≤◌ 𝟘 (val eps) × Q.◌≤◌ (val eps) (nat (2 ^ 126))
+    × Q.◌≤◌ (1 // (2 ^ 100)) (radicand xs eps)
+
+abbrev pub EachNormalF32 : (xs : List Float) (eps : Float) (ys : List Float) → Type 0
+EachNormalF32 xs eps ys =
+    (length ys ≡ length xs)
+    × ((i : ℕ) (x y : Float)
+      → get_elem? xs i ≡ some x
+      → get_elem? ys i ≡ some y
+      → Near (relative_f32 (length xs)) absolute_f32 (normal xs eps x) y)
+
+-- Times a weight, as in upstream's fused loop: a rounding more, and the weight scales the absolute error before it.
+abbrev pub relative_mul : ℕ → ℚ
+relative_mul n = Q.◌+◌ (relative_f32 n) (Q.◌+◌ (1 // (2 ^ 24)) (1 // (2 ^ 44)))
+
+abbrev pub absolute_mul : (weight : Float) → ℚ
+absolute_mul w =
+    Q.◌+◌ (Q.◌*◌ (Q.◌+◌ (1 // (2 ^ 150)) (1 // (2 ^ 174))) (Q.abs (val w))) (1 // (2 ^ 150))
+
+abbrev pub Weights : List Float → Type 0
+Weights ws = (i : ℕ) (w : Float) → get_elem? ws i ≡ some w → IsFinite w × Q.◌≤◌ (Q.abs (val w)) (nat (2 ^ 100))
+
+abbrev pub EachWeighted : (xs ws : List Float) (eps : Float) (ys : List Float) → Type 0
+EachWeighted xs ws eps ys =
+    (length ys ≡ length xs)
+    × ((i : ℕ) (x w y : Float)
+      → get_elem? xs i ≡ some x
+      → get_elem? ws i ≡ some w
+      → get_elem? ys i ≡ some y
+      → Near (relative_mul (length xs)) (absolute_mul w) (normal xs eps x * real w) y)
+
+abbrev pub inverse_error_f32 : ℕ → ℚ
+inverse_error_f32 n = Q.◌+◌ (Q.◌+◌ (7 // (2 ^ 25)) (33 // (2 ^ 46))) (Q.◌*◌ (nat n) (1 // (2 ^ 54)))
+
+abbrev pub IsInverseF32 : (xs : List Float) (eps scale : Float) → Type 0
+IsInverseF32 xs eps c =
+    IsFinite c
+    × (abs (real c - inv_sqrt (radicand xs eps))
+      ≤ rat (inverse_error_f32 (length xs)) * inv_sqrt (radicand xs eps))

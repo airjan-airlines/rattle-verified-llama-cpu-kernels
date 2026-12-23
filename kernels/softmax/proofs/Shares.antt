@@ -1,0 +1,145 @@
+-- The error budget over plain reals. For one entry: t is its exact power e^(x - m), T the exact sum of the powers and w
+-- is 1 / T. The code has y for t, s for T, a = 1 / s, r for a, and z for y r.
+from Prim.Native.Nat use ℕ, ◌^◌
+from Rattle.softmax.crate.proofs.Errors use Off
+from RattleFloats.Proofs.Real use ℝ_algebra
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, to_≡, ◌&◌, ◌✕◌
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌≤◌
+from reals.Field.Size use mul_cancel
+from reals.Rational.Rat use ◌//◌
+from std.Path use refl, ◌≡◌
+
+-- The sum of the rounded powers, against that of the exact ones: S is within 2^-24 + 2^-39 and n (2^-150 + 2^-990).
+-- T is at least 1, so the second part is relative too.
+pub sum_of_powers : (S T n : ℝ)
+    → 𝟙 ≤ T
+    → 𝟘 ≤ n
+    → n ≤ whole (2 ^ 24)
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 39))) * T + n * (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 990)))) S T
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 38))) * T) S T
+sum_of_powers S T n T1 N0 N1 h =
+    (lin (T1 & N0 & N1 & h.0) (reify atom) unfold follows in tt,
+      lin (T1 & N0 & N1 & h.1) (reify atom) unfold follows in tt)
+
+-- The f64 sum s against the exact T, with K for n 2^-52
+pub sum_near : (s S T n : ℝ)
+    → 𝟙 ≤ T
+    → 𝟘 ≤ n
+    → n ≤ whole (2 ^ 24)
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 38))) * T) S T
+    → Off (n * rat (1 // (2 ^ 52)) * S + n * rat (1 // (2 ^ 1070))) s S
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52))) * T) s T
+sum_near s S T n T1 N0 N1 h k =
+    let u = N0 ✕ h.0 in
+    let v = N1 ✕ T1 in
+    let w = N0 ✕ T1 in
+    (lin (T1 & N0 & N1 & h.0 & k.0 & u & v & w) (reify atom) unfold follows in tt,
+      lin (T1 & N0 & N1 & h.1 & k.1 & u & v & w) (reify atom) unfold follows in tt)
+
+-- 1 / s against 1 / T
+pub part_near : (s T a w n : ℝ)
+    → 𝟙 ≤ T
+    → 𝟘 ≤ n
+    → n ≤ whole (2 ^ 24)
+    → a * s ≡ 𝟙
+    → w * T ≡ 𝟙
+    → 𝟘 ≤ w
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52))) * T) s T
+    → (𝟘 ≤ a) × Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 36)) + n * rat (3 // (2 ^ 53))) * w) a w
+part_near s T a w n T1 N0 N1 inverse wT W0 h =
+    let positive = some s T n T1 N0 N1 h in
+    let ends = scaled s T w n wT W0 h in
+    (mul_cancel s _ _ positive (lin (of_≡ inverse) (reify atom) unfold follows in tt),
+      (mul_cancel s _ _ positive (above s a w n N0 N1 inverse ends.0),
+        mul_cancel s _ _ positive (below s a w n N0 N1 inverse ends.0 ends.1)))
+  where
+    some : (s T n : ℝ) → 𝟙 ≤ T → 𝟘 ≤ n → n ≤ whole (2 ^ 24)
+        → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52))) * T) s T
+        → ¬ (s ≤ 𝟘)
+    some s T n T1 N0 N1 h none = lin (T1 & N0 & N1 & h.1 & N1 ✕ T1 & none) (reify atom) unfold follows in tt
+
+    scaled : (s T w n : ℝ) → w * T ≡ 𝟙 → 𝟘 ≤ w
+        → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52))) * T) s T
+        → (𝟙 ≤ s * w + (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52))))
+          × (s * w ≤ 𝟙 + (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52))))
+    scaled s T w n e W0 h =
+        let m = multiple n (of_≡ e) in
+        (lin (of_≡ e & m & W0 ✕ h.1) (reify atom) unfold follows in tt,
+          lin (of_≡ e & m & W0 ✕ h.0) (reify atom) unfold follows in tt)
+
+    above : (s a w n : ℝ) → 𝟘 ≤ n → n ≤ whole (2 ^ 24) → a * s ≡ 𝟙
+        → 𝟙 ≤ s * w + (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52)))
+        → s * a ≤ s * (w + (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 36)) + n * rat (3 // (2 ^ 53))) * w)
+    above s a w n N0 N1 e h =
+        lin (of_≡ e & N0 & N1 & h & N0 ✕ h & N0 ✕ N1) (reify atom) unfold follows in tt
+
+    below : (s a w n : ℝ) → 𝟘 ≤ n → n ≤ whole (2 ^ 24) → a * s ≡ 𝟙
+        → 𝟙 ≤ s * w + (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52)))
+        → s * w ≤ 𝟙 + (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 37)) + n * rat (1 // (2 ^ 52)))
+        → s * w ≤ s * (a + (rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 36)) + n * rat (3 // (2 ^ 53))) * w)
+    below s a w n N0 N1 e h k =
+        lin (of_≡ e & N0 & N1 & h & k & N0 ✕ h & N0 ✕ N1) (reify atom) unfold follows in tt
+
+-- r is 1 / s rounded to f64 and then to f32.
+pub rounded_part : (r q a w n : ℝ)
+    → 𝟘 ≤ w
+    → 𝟘 ≤ n
+    → n ≤ whole (2 ^ 24)
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 36)) + n * rat (3 // (2 ^ 53))) * w) a w
+    → Off (rat (1 // (2 ^ 53)) * a + rat (1 // (2 ^ 1075))) q a
+    → Off (rat (1 // (2 ^ 24)) * q + rat (1 // (2 ^ 150))) r q
+    → Off ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 35)) + n * rat (7 // (2 ^ 54))) * w + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 1000)))) r w
+rounded_part r q a w n W0 N0 N1 h k l =
+    let u = N1 ✕ W0 in
+    let v = N0 ✕ W0 in
+    (lin (W0 & N0 & N1 & h.0 & k.0 & l.0 & u & v) (reify atom) unfold follows in tt,
+      lin (W0 & N0 & N1 & h.1 & h.0 & k.1 & k.0 & l.1 & u & v) (reify atom) unfold follows in tt)
+
+-- The product y r, and its rounding z
+pub share_near : (t w y r z p n : ℝ)
+    → 𝟘 ≤ t
+    → t ≤ 𝟙
+    → 𝟘 ≤ w
+    → w ≤ 𝟙
+    → 𝟘 ≤ y
+    → 𝟘 ≤ r
+    → r ≤ 𝟙
+    → 𝟘 ≤ n
+    → n ≤ whole (2 ^ 24)
+    → p ≡ y * r
+    → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 39))) * t + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 990)))) y t
+    → Off ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 35)) + n * rat (7 // (2 ^ 54))) * w + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 1000)))) r w
+    → Off (rat (1 // (2 ^ 24)) * p + rat (1 // (2 ^ 150))) z p
+    → Off ((rat (1 // (2 ^ 22)) + rat (1 // (2 ^ 34)) + n * rat (1 // (2 ^ 51))) * (t * w) + rat (1 // (2 ^ 148))) z (t * w)
+share_near t w y r z p n T0 T1 W0 W1 Y0 R0 R1 N0 N1 is h k l =
+    let V0 : 𝟘 ≤ t * w = lin (T0 ✕ W0) (reify atom) unfold follows in tt in
+    let V1 : t * w ≤ 𝟙 = lin (W1 & T1 ✕ W0) (reify atom) unfold follows in tt in
+    let u = first t w r n (t * w) (t * r) refl refl T0 T1 k in
+    let v = second t y r p (t * r) refl is R0 R1 h in
+    third (t * w) (t * r) p z n V0 V1 N0 N1 u v l
+  where
+    first : (t w r n v x : ℝ) → v ≡ t * w → x ≡ t * r → 𝟘 ≤ t → t ≤ 𝟙
+        → Off ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 35)) + n * rat (7 // (2 ^ 54))) * w + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 1000)))) r w
+        → Off ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 35)) + n * rat (7 // (2 ^ 54))) * v + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 1000)))) x v
+    first t w r n v x e d T0 T1 k =
+        let m = multiple n (of_≡ e) in
+        (lin (of_≡ e & of_≡ d & m & T0 & T1 & T0 ✕ k.0) (reify atom) unfold follows in tt,
+          lin (of_≡ e & of_≡ d & m & T0 & T1 & T0 ✕ k.1) (reify atom) unfold follows in tt)
+
+    second : (t y r p x : ℝ) → x ≡ t * r → p ≡ y * r → 𝟘 ≤ r → r ≤ 𝟙
+        → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 39))) * t + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 990)))) y t
+        → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 39))) * x + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 990)))) p x
+    second t y r p x e d R0 R1 h =
+        (lin (of_≡ e & of_≡ d & R0 & R1 & R0 ✕ h.0) (reify atom) unfold follows in tt,
+          lin (of_≡ e & of_≡ d & R0 & R1 & R0 ✕ h.1) (reify atom) unfold follows in tt)
+
+    third : (v x p z n : ℝ) → 𝟘 ≤ v → v ≤ 𝟙 → 𝟘 ≤ n → n ≤ whole (2 ^ 24)
+        → Off ((rat (1 // (2 ^ 23)) + rat (1 // (2 ^ 35)) + n * rat (7 // (2 ^ 54))) * v + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 1000)))) x v
+        → Off ((rat (1 // (2 ^ 24)) + rat (1 // (2 ^ 39))) * x + (rat (1 // (2 ^ 150)) + rat (1 // (2 ^ 990)))) p x
+        → Off (rat (1 // (2 ^ 24)) * p + rat (1 // (2 ^ 150))) z p
+        → Off ((rat (1 // (2 ^ 22)) + rat (1 // (2 ^ 34)) + n * rat (1 // (2 ^ 51))) * v + rat (1 // (2 ^ 148))) z v
+    third v x p z n V0 V1 N0 N1 h k l =
+        (lin (V0 & V1 & N0 & N1 & N0 ✕ V0 & N1 ✕ V0 & h.0 & k.0 & l.0) (reify atom) unfold follows in tt,
+          lin (V0 & V1 & N0 & N1 & N0 ✕ V0 & N1 ✕ V0 & h.1 & h.0 & k.1 & k.0 & l.1) (reify atom) unfold follows in tt)

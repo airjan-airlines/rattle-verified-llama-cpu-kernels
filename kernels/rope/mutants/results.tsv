@@ -1,0 +1,29 @@
+control	PROVED	holds		
+sine_sign	refused	BROKEN	error: as printed, the two values differ only where one has `F.sub` (found), at the start, and the other has `F.add` (required)	FAIL case 1: rotate differs from upstream
+backward	refused	BROKEN	error: as printed, the two values first differ where one has `F.add` (found), at the start, and the other has `F.sub` (required)	FAIL case 1: rotate differs from upstream
+sin_cos_swapped	refused	BROKEN	error: as printed, the two values first differ where one has `known.new-cosine.result` (found), right after `F.sub binary32 (F.mul	FAIL case 1: rotate differs from upstream
+first_from_second	refused	BROKEN	error: as printed, the two values differ only where one has `known.new-a.result` (found), right after `F.add binary32 (F.mul binar	FAIL case 1: rotate differs from upstream
+x1_dropped	refused	BROKEN	error: as printed, the two values first differ where one has `F.sub` (found), at the start, and the other has `F.mul` (required)	FAIL case 1: rotate differs from upstream
+outputs_swapped	refused	BROKEN	error: as printed, the two types first differ where one has `known.second.result` (expected), at the start, and the other has `kno	FAIL case 1: rotate differs from upstream
+zeros	refused	BROKEN	error: record `Rattle.rope.crate.needs.rotate_pair-known-1` has no field `from_bits`	FAIL case 1: rotate differs from upstream
+products_turned	refused	holds	error: as printed, the two values first differ where one has `known.new-a.result` (found), right after `F.sub binary32 (F.mul bina	
+sum_turned	refused	holds	error: as printed, the two values first differ where one has `known.new-a.result` (found), right after `F.add binary32 (F.mul bina	
+table_swapped	refused	BROKEN	error: computed as far as they go, the two types first differ where one has `known.cast-s.result` (expected) and the other has `kn	FAIL mpmath rope 
+table_sine_negated	refused	BROKEN	error: computed as far as they go, the two types differ only where one has `F.neg known.cast-s.result` (expected) and the other ha	FAIL mpmath rope 
+table_constant	refused	BROKEN	error: computed as far as they go, the two types first differ where one has `Unit {0}` (expected) and the other has `(elim (elim k	FAIL mpmath rope 
+angle_sum	refused	BROKEN	error: on the face `i = 0` this λ's body is `F.mul binary64 known.cast-whole.result known.new.result`, but the extension (path) ty	FAIL mpmath rope 
+angle_in_f32	refused	BROKEN	error: computed as far as they go, the two types differ only where one has `known.from_bits-theta.result` (expected) and the other	FAIL mpmath rope 
+fill_last_dropped	refused	BROKEN	error: list a lemma about the terms that it did not look into; list the hypothesis that the call needs, or take `only` out — under	FAIL mpmath rope 
+fill_first_frequency	refused	BROKEN	error: expected type `get_elem? known.args.frequencies.now known.loop-k.k ≡ some (?3 this_target known f at)`	FAIL mpmath rope 
+fill_stored_swapped	refused	BROKEN	error: computed as far as they go, the two types first differ where one has `.table_pair-c.result.1` (expected) and the other has 	FAIL mpmath rope 
+rotate_last_dropped	refused	BROKEN	error: under `only` the hypotheses are just those that the goal binds: `omega`: the goal does not follow from what it read. All of	FAIL mpmath rotate 
+rotate_first_dropped	refused	BROKEN	error: `rotate` has goals that its tactic doesn't prove	FAIL mpmath rotate 
+rotate_wrong_pair	refused	BROKEN	error: expected type `get_elem? known.args.x.now (2 * known.loop-k.k + 1) ≡ some (?1 this_target known)`	FAIL mpmath rotate 
+rotate_first_angle	refused	BROKEN	error: expected type `get_elem? known.args.table.now (2 * known.loop-k.k) ≡ some (?1 this_target known)`, but this has type `IsIte	FAIL mpmath rotate 
+rotate_neox_pairs	refused	BROKEN	error: expected type `get_elem? known.args.x.now (2 * known.loop-k.k) ≡ some (?1 this_target known)`, but this has type `IsItem {𝓁	FAIL mpmath rotate 
+place_overwritten	refused	BROKEN	error: computed as far as they go, the two types differ only where one has `known.rotate_pair-y1` (expected) and the other has `kn	FAIL rope_in_place differs in 154 cases
+place_last_dropped	refused	BROKEN	error: under `only` the hypotheses are just those that the goal binds: `omega`: the goal does not follow from what it read. All of	FAIL rope_in_place differs in 147 cases
+place_next_pair	refused	BROKEN	error: as printed, the two types differ only where one has `(known.loop-k.k + 1) % known.len-2.result` (expected), right after `ge	FAIL rope_in_place differs in 159 cases
+rope_table_unfilled	refused	BROKEN	error: computed as far as they go, the two types differ only where one has `known.borrow-fill_table.new` (expected) and the other 	FAIL mpmath rope 
+rope_twice	refused	BROKEN	error: computed as far as they go, the two types differ only where one has `known.borrow-rotate_in_place-2` (expected) and the oth	FAIL rope_in_place differs in 155 cases
+zeros_named	refused	BROKEN	error: as printed, the two types first differ where one has `canonicalize` (expected), at the start, and the other has `forget_nan	FAIL mpmath rotate 

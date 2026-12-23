@@ -1,0 +1,17 @@
+-- What the loop over the row keeps: a finite sum near the exact one.
+from Prim.Native.Nat use ℕ, ◌^◌
+from Rattle.rms_norm.crate.proofs.Sums use Summed
+from Rattle.rms_norm.specs use squares
+from RattleFloats.Ieee use Float
+from RattleFloats.Value use IsFinite, val
+from native.List use take
+from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌//◌, ◌≤◌
+from std.List use List
+
+-- The sum's value after k numbers, whose squares are at most 2^256 each
+abbrev pub SoFar : (α β : ℚ) (k : ℕ) (S : ℚ) → Float → Type 0
+SoFar α β k S s =
+    IsFinite s × (𝟘 ≤ val s) × (S ≤ nat k * nat (2 ^ 256)) × Summed α β (nat k) (val s) S
+
+abbrev pub IsSoFar : (xs : List Float) (k : ℕ) → Float → Type 0
+IsSoFar xs k = SoFar (1 // (2 ^ 53)) (1 // (2 ^ 1000)) k (squares (take k xs))

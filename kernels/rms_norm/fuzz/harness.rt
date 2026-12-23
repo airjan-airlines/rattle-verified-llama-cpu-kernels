@@ -1,0 +1,68 @@
+// ---- Test harness, below the kernels' own text. It reads cases from a file and writes each output's bits.
+
+use std::fs::File;
+use std::io::{Read, Write};
+
+fn word(bytes: &[u8], at: usize) -> u32 {
+    (bytes[at] as u32) | ((bytes[at + 1] as u32) << 8) | ((bytes[at + 2] as u32) << 16) | ((bytes[at + 3] as u32) << 24)
+}
+
+fn floats(bytes: &[u8], at: usize, count: usize) -> Vec<f32> {
+    let mut all = Vec::new();
+    let mut i = 0;
+    while i < count {
+        all.push(f32::from_bits(word(bytes, at + 4 * i)));
+        i += 1;
+    }
+    all
+}
+
+fn store(output: &mut Vec<u8>, values: &[f32]) {
+    let mut i = 0;
+    while i < values.len() {
+        let bits = values[i].to_bits();
+        output.push((bits & 255) as u8);
+        output.push(((bits >> 8) & 255) as u8);
+        output.push(((bits >> 16) & 255) as u8);
+        output.push((bits >> 24) as u8);
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut input = Vec::new();
+    if File::open("/out/in.bin").unwrap().read_to_end(&mut input).is_err() {
+        println!("no input");
+    }
+    let mut output: Vec<u8> = Vec::new();
+    let mut at = 0;
+    // A case: the length n, eps, n numbers, n weights. The outputs start as 12345.0, which no case expects.
+    while at < input.len() {
+        let n = word(&input, at) as usize;
+        let eps = f32::from_bits(word(&input, at + 4));
+        let x = floats(&input, at + 8, n);
+        let w = floats(&input, at + 8 + 4 * n, n);
+        let mut a: Vec<f32> = Vec::new();
+        let mut b: Vec<f32> = Vec::new();
+        let mut c: Vec<f32> = floats(&input, at + 8, n);
+        let mut d: Vec<f32> = Vec::new();
+        let mut i = 0;
+        while i < n {
+            a.push(12345.0);
+            b.push(12345.0);
+            d.push(12345.0);
+            i += 1;
+        }
+        rms_norm(&mut a, &x, eps);
+        rms_norm_f32(&mut b, &x, eps);
+        rms_norm_in_place_f32(&mut c, eps);
+        rms_norm_mul_f32(&mut d, &x, &w, eps);
+        store(&mut output, &a);
+        store(&mut output, &b);
+        store(&mut output, &c);
+        store(&mut output, &d);
+        at += 8 + 8 * n;
+    }
+    File::create("/out/out.bin").unwrap().write_all(&output).unwrap();
+}

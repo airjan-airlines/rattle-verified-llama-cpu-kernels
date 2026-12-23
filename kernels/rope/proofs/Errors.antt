@@ -1,0 +1,107 @@
+-- Rounding errors as inequalities between reals. Copied from kernels/silu/proofs/Errors.antt, less what RoPE doesn't use.
+--
+-- `Off e a b` says that a and b are at most e apart. Each operation has a lemma that gives `Off` of its result and
+-- the exact value, and lemmas over plain reals put them together. `lin` proves those from products that it is given.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use Prim.Native.Nat as N
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, Format, binary32, binary64, fin, inf, nan
+from RattleFloats.Proofs.FloatOps use HasVal-of_HasValue
+from RattleFloats.Proofs.Real use
+    abs_le, obtain, of_abs_le, rat-add, rat-mul, rat-sub, rat_mono, rat_nonneg, rat_pos,
+    rat_reflects, stable, total, ℝ_algebra
+from RattleFloats.Proofs.RoundRat use HasVal-round_rat, val-round_rat
+from RattleFloats.Proofs.Rounding use fl_error
+from RattleFloats.Proofs.Rounds use bounds_of_Within
+from RattleFloats.Proofs.Sizes use rat-abs
+from RattleFloats.Rounds use RoundsWithin, bit, real, round_rat
+use RattleFloats.Solve.Rat as S
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, ◌&◌, ◌✕◌
+from RattleFloats.Value use IsFinite, fl, largest, underflow_error, unit_error, val
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Field.Size use mul_cancel
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ℚ, ◌//◌
+from reals.Rational.RatLaws use //_nonneg, ℚ_algebra
+use reals.Solver.Order as Ord
+from std.Bool use false, true
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Off : ℝ → ℝ → ℝ → Type 0
+Off e a b = (a ≤ b + e) × (b ≤ a + e)
+
+pub Off-abs : (e a b : ℝ) → Off e a b → abs (a - b) ≤ e
+Off-abs e a b h =
+    abs_le _ _ (lin (h.1) (reify atom) unfold follows in tt)
+      (lin (h.0) (reify atom) unfold follows in tt)
+
+pub Off-widen : (e e' a b : ℝ) → e ≤ e' → Off e a b → Off e' a b
+Off-widen e e' a b l h =
+    (lin (h.0 & l) (reify atom) unfold follows in tt,
+      lin (h.1 & l) (reify atom) unfold follows in tt)
+
+-- ---- One rounding
+
+-- fl rounds with an error of half a unit of |q|, and half the least subnormal.
+pub fl_off : (f : Format) (q : ℚ)
+    → Off (rat (unit_error f) * abs (rat q) + rat (underflow_error f)) (rat (fl f q)) (rat q)
+fl_off f q =
+    let (h, k) = fl_error f q in
+    let e = Q.◌+◌ (Q.◌*◌ (unit_error f) (Q.abs q)) (underflow_error f) in
+    let is : rat {R = ℝ} e ≡ rat (unit_error f) * abs (rat q) + rat (underflow_error f) =
+      rat-add _ _
+      ∙ ap (λ z. z + rat (underflow_error f))
+          (rat-mul _ _ ∙ ap (λ z. rat (unit_error f) * z) (rat-abs ℝ_algebra q)) in
+    (subst (λ z. rat (fl f q) ≤ z) (rat-add q e ∙ ap (λ z. rat q + z) is) (rat_mono _ _ h),
+      subst (λ z. rat q ≤ z) (rat-add (fl f q) e ∙ ap (λ z. rat (fl f q) + z) is) (rat_mono _ _ k))
+
+-- What `RoundsWithin` says of a finite result.
+pub rounded_off : (f : Format) (e : ℕ) (y : ℝ) (r : Float)
+    → RoundsWithin f e y r
+    → IsFinite r
+    → Off
+        ((rat (bit e) + rat (unit_error f) + rat (unit_error f) * rat (bit e)) * abs y
+          + rat (underflow_error f))
+        (real r) y
+unfolding RoundsWithin
+rounded_off f e y r h finite = (stable _ _ λ n. h λ it. n (at it).0, stable _ _ λ n. h λ it. n (at it).1)
+  where
+    go : (y q r a s b u η : ℝ)
+        → (y - b * a ≤ q) × (q ≤ y + b * a)
+        → Off (u * s + η) r q
+        → 𝟘 ≤ u
+        → s ≤ a + b * a
+        → Off ((b + u + u * b) * a + η) r y
+    go y q r a s b u η h k U l =
+        (lin (h & k & U ✕ l) (reify atom) unfold follows in tt,
+          lin (h & k & U ✕ l) (reify atom) unfold follows in tt)
+
+    size : (y q a b : ℝ) → (y - b * a ≤ q) × (q ≤ y + b * a) → y ≤ a → neg y ≤ a → abs q ≤ a + b * a
+    size y q a b h k l =
+        abs_le _ _ (lin (h & l) (reify atom) unfold follows in tt)
+          (lin (h & k) (reify atom) unfold follows in tt)
+
+    at : (q : ℚ) × RattleFloats.Rounds.Within e y q × (round_rat f q ≡ r)
+        → Off
+            ((rat (bit e) + rat (unit_error f) + rat (unit_error f) * rat (bit e)) * abs y
+              + rat (underflow_error f))
+            (real r) y
+    at (q, within, is) =
+        let bounds = bounds_of_Within e y q within in
+        let value : val r ≡ fl f q =
+          subst (λ z. val z ≡ fl f q) is (val-round_rat f q (subst IsFinite (sym is) finite)) in
+        go y (rat q) (real r) _ _ _ _ _ bounds
+          (subst (λ z. Off (rat (unit_error f) * abs (rat q) + rat (underflow_error f)) (rat z) (rat q))
+            (sym value) (fl_off f q))
+          (rat_nonneg _ (//_nonneg _ _))
+          (size y (rat q) _ _ bounds (Ord.≤-abs ℝ_algebra y) (Ord.neg-≤-abs ℝ_algebra y))
+
+-- ---- Over plain reals
+
+pub mul_size : (y w a v : ℝ) → y ≤ a → neg y ≤ a → w ≤ v → neg w ≤ v → y * w ≤ a * v
+mul_size y w a v h k l m = lin (h ✕ m & k ✕ l) (reify atom) unfold follows in tt
+
+pub mul_size_neg : (y w a v : ℝ) → y ≤ a → neg y ≤ a → w ≤ v → neg w ≤ v → neg (y * w) ≤ a * v
+mul_size_neg y w a v h k l m = lin (h ✕ l & k ✕ m) (reify atom) unfold follows in tt

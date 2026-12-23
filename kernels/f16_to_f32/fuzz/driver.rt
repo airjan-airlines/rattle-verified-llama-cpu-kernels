@@ -1,0 +1,13 @@
+
+/// Writes the bits of the answer for each of the 65,536 halves, in order.
+#[unconfined]
+fn main() {
+    let mut out: Vec<u8> = Vec::new();
+    for i in 0u32..65536 {
+        let r = f16_to_f32(i as u16);
+        for &b in &r.to_bits().to_le_bytes() {
+            out.push(b);
+        }
+    }
+    io::stdout().write_all(&out).unwrap();
+}

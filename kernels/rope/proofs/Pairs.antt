@@ -1,0 +1,76 @@
+-- A loop that fills a slice two elements at a time: `y[2k] = ..; y[2k + 1] = ..; k += 1`, into another slice or in place.
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other
+from native.List use get_elem?, length, length-set, set
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Each of the first n pairs has what P says of it.
+abbrev pub Filled : {A : Type 0} (P : ℕ → A → A → Type 0) → ℕ → List A → Type 0
+Filled P n ys =
+    (k : ℕ) (a b : _) → k < n → get_elem? ys (2 * k) ≡ some a → get_elem? ys (2 * k + 1) ≡ some b → P k a b
+
+-- From pair n on, nothing has changed.
+abbrev pub Untouched : {A : Type 0} → ℕ → (old now : List A) → Type 0
+Untouched n old now = (i : ℕ) → 2 * n ≤ i → get_elem? now i ≡ get_elem? old i
+
+abbrev pub both : {A : Type 0} → List A → ℕ → A → A → List A
+both ys n v w = set (set ys (2 * n) v) (2 * n + 1) w
+
+pub both-length : {A : Type 0} (ys : List A) (n : ℕ) (v w : A) → length (both ys n v w) ≡ length ys
+both-length ys n v w = length-set _ _ w ∙ length-set ys _ v
+
+pub none_filled : {A : Type 0} (P : ℕ → A → A → Type 0) (ys : List A) → Filled P 0 ys
+none_filled P ys k a b never _ _ = absurd (omega only never)
+
+pub same_element : {A : Type 0} (xs : List A) (i : ℕ) (a b : A)
+    → get_elem? xs i ≡ some a → get_elem? xs i ≡ some b → a ≡ b
+same_element xs i a b p q = cc
+
+-- What stands at an index other than the two that were written
+other_place : {A : Type 0} (ys : List A) (n i : ℕ) (v w : A) → i ≢ 2 * n → i ≢ 2 * n + 1
+    → get_elem? (both ys n v w) i ≡ get_elem? ys i
+other_place ys n i v w p q = at_set_other _ _ i w q ∙ at_set_other ys _ i v p
+
+pub filled_next : {A : Type 0} (P : ℕ → A → A → Type 0) (ys : List A) (n : ℕ) (v w : A)
+    → Filled P n ys → P n v w → Filled P (n + 1) (both ys n v w)
+filled_next P ys n v w before this k a b inside at_a at_b =
+    let cases : (k ≡ n) ⊎ (k < n) = omega only inside in
+    elim cases [
+      | inl here ↦
+          let first : a ≡ v = written_first (2 * k) (ap (λ k. 2 * k) here) at_a in
+          let second : b ≡ w = written_second (2 * k + 1) (ap (λ k. 2 * k + 1) here) at_b in
+          subst (λ k. P k a b) (sym here) (subst (λ a. P n a b) (sym first) (subst (λ b. P n v b) (sym second) this))
+      | inr less ↦
+          before k a b less
+            (sym (other_place ys n (2 * k) v w (λ e. omega only (less, e)) λ e. omega only (less, e)) ∙ at_a)
+            (sym (other_place ys n (2 * k + 1) v w (λ e. omega only (less, e)) λ e. omega only (less, e)) ∙ at_b)
+    ]
+  where
+    written_first : (i : ℕ) → i ≡ 2 * n → get_elem? (both ys n v w) i ≡ some a → a ≡ v
+    written_first i is at = elim (at_set _ _ i w at) [
+      | inl (wrong, _) ↦ absurd (omega only (is, wrong))
+      | inr (_, there) ↦ elim (at_set ys _ i v there) [
+          | inl (_, it) ↦ it
+          | inr (wrong, _) ↦ absurd (wrong is)
+        ]
+    ]
+
+    written_second : (i : ℕ) → i ≡ 2 * n + 1 → get_elem? (both ys n v w) i ≡ some b → b ≡ w
+    written_second i is at = elim (at_set _ _ i w at) [
+      | inl (_, it) ↦ it
+      | inr (wrong, _) ↦ absurd (wrong is)
+    ]
+
+pub untouched_next : {A : Type 0} (old ys : List A) (n : ℕ) (v w : A)
+    → Untouched n old ys → Untouched (n + 1) old (both ys n v w)
+untouched_next old ys n v w before i from =
+    other_place ys n i v w (λ e. omega only (from, e)) (λ e. omega only (from, e)) ∙ before i (omega only from)
+
+pub all_filled : {A : Type 0} (P : ℕ → A → A → Type 0) (ys : List A) (n : ℕ)
+    → length ys ≤ 2 * n → Filled P n ys
+    → (k : ℕ) (a b : A) → get_elem? ys (2 * k) ≡ some a → get_elem? ys (2 * k + 1) ≡ some b → P k a b
+all_filled P ys n enough filled k a b at_a at_b =
+    filled k a b (omega only (enough, at_bound ys (2 * k) at_a)) at_a at_b

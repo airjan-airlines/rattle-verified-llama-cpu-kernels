@@ -1,0 +1,129 @@
+-- The mean and mean + eps with upstream's f32 steps. The lemmas on the scale are shared with the f64 version.
+from Prim.Native.Nat use suc, ℕ, ◌^◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌, ◌+◌ as ◌+ℕ◌
+use Prim.Native.Nat as N
+from Rattle.rms_norm.crate.proofs.Sums use
+    Off, all_relative, chain, fl_off, mean_off, plus_exact, w
+from Rattle.rms_norm.crate.proofs.Start use SoFar
+from Rattle.rms_norm.specs use squares
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64
+from Rattle.rms_norm.crate.proofs.Elements use narrowed
+from Rattle.rms_norm.crate.proofs.Floats use square_small
+from Rattle.rms_norm.crate.proofs.Mean use mean_of, mean_times
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite, mul-fits
+from RattleFloats.Proofs.FloatOps use add_val, div_val, mul_val
+from RattleFloats.Proofs.Narrowing use widened
+from RattleFloats.Proofs.Fractions use //_pos
+from RattleFloats.Proofs.Rounding use fl_nonneg
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, val
+from native.List use get_elem?, length
+from native.Rat use mul-inv_of_pos
+from reals.Rational.Rat use abs, inv, nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌/◌, ◌//◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, mul_nonneg, nat-add, nat_mono, ℚ_algebra
+from reals.Solver.Linear use square_nonneg
+from reals.Solver.Order use abs-square, abs_of_nonneg, mul_cancel
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+
+-- The square in f32, widened to f64
+pub square_f32 : (x : Float)
+    → IsFinite x
+    → abs (val x) ≤ nat (2 ^ 63)
+    → let t = F.rounded binary64 (F.mul binary32 x x) in
+      IsFinite t × (𝟘 ≤ val t) × Off (1 // (2 ^ 24) * (val x * val x) + 1 // (2 ^ 150)) (val t) (val x * val x)
+square_f32 x own small =
+    let nonneg = square_nonneg ℚ_algebra (val x) in
+    let most = square_small (val x) (nat (2 ^ 63)) (nat (2 ^ 126)) small (ring (reify atom) unfold alike in tt) in
+    let (finite, value) = mul_val binary32 x x own own
+      (lin nonneg (reify atom) unfold follows in tt, lin most (reify atom) unfold follows in tt) in
+    let same : F.rounded binary64 (F.mul binary32 x x) ≡ F.mul binary32 x x =
+      widened _ (mul-fits binary32 x x) ∙ canonicalize_finite _ finite in
+    subst (λ t. IsFinite t × (𝟘 ≤ val t) × Off (1 // (2 ^ 24) * (val x * val x) + 1 // (2 ^ 150)) (val t) (val x * val x)) (sym same)
+      (finite, subst (λ z. 𝟘 ≤ z) (sym value) (fl_nonneg binary32 _ nonneg),
+        subst (λ z. Off (1 // (2 ^ 24) * (val x * val x) + 1 // (2 ^ 150)) z (val x * val x)) (sym value)
+          (fl_off binary32 _ nonneg))
+
+pub squares_small : (xs : List Float)
+    → ((i : ℕ) (x : Float) → get_elem? xs i ≡ some x → abs (val x) ≤ nat (2 ^ 63))
+    → squares xs ≤ nat (length xs) * nat (2 ^ 126)
+squares_small [] _ = mul_nonneg _ _ (//_nonneg 0 1) (//_nonneg (2 ^ 126) 1)
+squares_small (x ∷ xs) small =
+    let one = square_small (val x) (nat (2 ^ 63)) (nat (2 ^ 126)) (small 0 x refl) (ring (reify atom) unfold alike in tt) in
+    let rest = squares_small xs λ i. small (suc i) in
+    let next : nat (suc (length xs)) ≡ nat (length xs) + 𝟙 =
+      ap nat {x = suc (length xs)} {y = N.◌+◌ (length xs) 1} omega ∙ nat-add (length xs) 1 in
+    lin (one & rest & multiple (nat (2 ^ 126)) next) (reify atom) unfold follows in tt
+
+abbrev pub under_error_f32 : ℕ → ℚ
+under_error_f32 n = nat n * w + 3 // (2 ^ 24) + 1 // (2 ^ 44)
+
+pub under_near_f32 : (n : ℕ) (S : ℚ) (s c e : Float)
+    → 0 <ℕ n
+    → n ≤ℕ 2 ^ 20
+    → 𝟘 ≤ S
+    → S ≤ nat n * nat (2 ^ 126)
+    → SoFar (1 // (2 ^ 24)) (1 // (2 ^ 150)) n S s
+    → HasVal c (nat n)
+    → IsFinite e × (𝟘 ≤ val e) × (val e ≤ nat (2 ^ 126))
+    → 1 // (2 ^ 100) ≤ mean_of S n + val e
+    → let r = F.add binary32 (F.rounded binary32 (F.div binary64 s c)) e in
+      IsFinite r
+      × Off (under_error_f32 n * (mean_of S n + val e)) (val r) (mean_of S n + val e)
+      × (mean_of S n + val e ≤ nat (2 ^ 127))
+under_near_f32 n S s c e enough few S₀ S₁ (own, above, _, near) (c_own, c_is) (e_own, e₀, e₁) least =
+    let M = mean_of S n in
+    let MN = mean_times S n enough in
+    let N₊ : 𝟘 < nat n = //_pos _ 1 enough omega in
+    let N₁ : 𝟙 ≤ nat n = nat_mono 1 _ enough in
+    let N₂ : nat n ≤ nat (2 ^ 20) = nat_mono _ _ few in
+    let M₀ : 𝟘 ≤ M = mul_nonneg _ _ S₀ (//_nonneg 1 _) in
+    let M₁ : M ≤ nat (2 ^ 126) = mul_cancel ℚ_algebra _ _ (nat n) N₊ (lin (MN & S₁) (reify atom) unfold follows in tt) in
+    let c₊ : 𝟘 < val c = subst (λ t. 𝟘 < t) (sym c_is) N₊ in
+    let other : ¬ (val c ≡ 𝟘) = λ z. lin (c₊ & z) (reify atom) unfold follows in tt in
+    let m₀ : ℚ = val s / val c in
+    let mN : m₀ * nat n ≡ val s = ap (λ t. m₀ * t) (sym c_is) ∙ times (val s) (val c) (inv (val c)) (mul-inv_of_pos _ c₊) in
+    let m_near = mean_off (1 // (2 ^ 24)) (1 // (2 ^ 150)) (nat n) (val s) S m₀ M N₊ mN MN near in
+    let a : ℚ = nat n * w + 1 // (2 ^ 24) in
+    let a₀ : 𝟘 ≤ a = lin N₁ (reify atom) unfold follows in tt in
+    let a₁ : a ≤ 1 // (2 ^ 24) + 1 // (2 ^ 32) = lin N₂ (reify atom) unfold follows in tt in
+    let m₁ : 𝟘 ≤ m₀ = mul_cancel ℚ_algebra _ _ (nat n) N₊ (lin (mN & above) (reify atom) unfold follows in tt) in
+    let m₂ : m₀ ≤ nat (2 ^ 126 +ℕ 2 ^ 110) = small a M m₀ a₁ M₀ M₁ m_near.0 in
+    let (d_own, d_is) = div_val binary64 s c own c_own other
+      (lin m₁ (reify atom) unfold follows in tt, lin m₂ (reify atom) unfold follows in tt) in
+    let u₀ : 𝟘 ≤ 1 // (2 ^ 53) = //_nonneg 1 _ in
+    let v₀ : 𝟘 ≤ 1 // (2 ^ 24) = //_nonneg 1 _ in
+    let D = F.div binary64 s c in
+    let df : Off (1 // (2 ^ 53) * m₀ + 1 // (2 ^ 1075)) (val D) m₀ =
+      subst (λ t. Off (1 // (2 ^ 53) * m₀ + 1 // (2 ^ 1075)) t m₀) (sym d_is) (fl_off binary64 _ m₁) in
+    let D₀ : 𝟘 ≤ val D = subst (λ t. 𝟘 ≤ t) (sym d_is) (fl_nonneg binary64 _ m₁) in
+    let D₁ : val D ≤ nat (2 ^ 126 +ℕ 2 ^ 111) = lin (df.0 & m₂) (reify atom) unfold follows in tt in
+    let first = chain a (1 // (2 ^ 53)) (1 // (2 ^ 76)) _ _ M m₀ (val D) u₀ (lin a₁ (reify atom) unfold follows in tt) M₀ m_near df in
+    let (m_own, m_is) = narrowed D d_own
+      (lin D₀ (reify atom) unfold follows in tt, lin D₁ (reify atom) unfold follows in tt) in
+    let m = F.rounded binary32 D in
+    let mf : Off (1 // (2 ^ 24) * val D + 1 // (2 ^ 150)) (val m) (val D) =
+      subst (λ t. Off (1 // (2 ^ 24) * val D + 1 // (2 ^ 150)) t (val D)) (sym m_is) (fl_off binary32 _ D₀) in
+    let second = chain _ (1 // (2 ^ 24)) (1 // (2 ^ 47)) _ _ M (val D) (val m) v₀ (lin a₁ (reify atom) unfold follows in tt) M₀ first mf in
+    let vm₀ : 𝟘 ≤ val m = subst (λ t. 𝟘 ≤ t) (sym m_is) (fl_nonneg binary32 _ D₀) in
+    let vm₁ : val m ≤ nat (2 ^ 126 +ℕ 2 ^ 112) = lin (mf.0 & D₁) (reify atom) unfold follows in tt in
+    let shifted = plus_exact _ _ (val m) M (val e) (lin a₀ (reify atom) unfold follows in tt) e₀ second in
+    let t₀ : 𝟘 ≤ val m + val e = lin (vm₀ & e₀) (reify atom) unfold follows in tt in
+    let (t_own, t_is) = add_val binary32 m e m_own e_own
+      (lin t₀ (reify atom) unfold follows in tt, lin (vm₁ & e₁) (reify atom) unfold follows in tt) in
+    let tf = subst (λ t. Off (1 // (2 ^ 24) * (val m + val e) + 1 // (2 ^ 150)) t (val m + val e)) (sym t_is) (fl_off binary32 _ t₀) in
+    let R₀ : 𝟘 ≤ M + val e = lin (M₀ & e₀) (reify atom) unfold follows in tt in
+    let both = chain _ (1 // (2 ^ 24)) (5 // (2 ^ 48)) _ _ (M + val e) (val m + val e) _ v₀ (lin a₁ (reify atom) unfold follows in tt) R₀ shifted tf in
+    (t_own,
+      all_relative _ _ (1 // (2 ^ 46)) (under_error_f32 n) (M + val e) _ R₀
+        (lin least (reify atom) unfold follows in tt) (lin u₀ (reify atom) unfold follows in tt) both,
+      lin (M₁ & e₁) (reify atom) unfold follows in tt)
+  where
+    times : (s c i : ℚ) → c * i ≡ 𝟙 → s * i * c ≡ s
+    times s c i e = lin (multiple s e) (reify atom) unfold follows in tt
+
+    small : (a M m : ℚ) → a ≤ 1 // (2 ^ 24) + 1 // (2 ^ 32) → 𝟘 ≤ M → M ≤ nat (2 ^ 126) → m ≤ M + (a * M + nat 2 * (1 // (2 ^ 150))) → m ≤ nat (2 ^ 126 +ℕ 2 ^ 110)
+    small a M m h M₀ M₁ k = lin (h ✕ M₀ & M₀ & M₁ & k) (reify atom) unfold follows in tt

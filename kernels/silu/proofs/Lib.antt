@@ -1,0 +1,125 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Errors
+pub mod Steps
+pub mod Bound
+pub mod Overflow
+pub mod Gated
+pub mod Filling
+pub mod Evidence
+
+from Rattle.silu.crate.needs use
+    gated-known-0, gated-needs, silu-known-1, silu-needs, vec_silu-loop-i-preserved-goal, vec_silu-returns-goal,
+    vec_swiglu-loop-i-preserved-goal, vec_swiglu-returns-goal
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.silu.crate.proofs.Filling use Filled, all_filled, filled_next, same_element
+from Rattle.silu.crate.proofs.Gated use gated_nan, gated_near
+from Rattle.silu.specs use EachGated, EachSilu, Gated as OneGated, Silu as OneSilu
+from native.List use get_elem?, length, length-set, set
+from std.Option use some
+from Rattle.silu.crate.proofs.Bound use Run, silu_nan, silu_near, silu_up
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, binary64, canonicalize
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+silu_steps {𝓁} : (known : silu-known-1 {𝓁}) → Run known.args.x known.from_bits.result
+silu_steps known = record {
+  wide = known.cast-wide.result;
+  power = known.exp-power.result;
+  nearest = known.cast-nearest.result;
+  widened_is = known.cast-wide.ensures.value;
+  power_is = known.exp-power.ensures.near;
+  nearest_is =
+      known.cast-nearest.ensures.value
+      ∙ ap (F.rounded binary32) (
+          known.quotient.is
+          ∙ λ i. F.div binary64 (known.new-3.ensures.value i)
+              ((known.below.is ∙ λ j. F.add binary64 (known.new.ensures.value j) (known.new-2.ensures.value j)) i));
+  result_is = ap canonicalize known.from_bits.ensures.value ∙ known.to_bits.ensures.value;
+}
+
+pub silu {𝓁} : silu-needs {𝓁}
+silu = record {
+  returns-clause-near = λ known. silu_near _ _ known.ranges.x.0 (silu_steps known);
+  returns-clause-up = λ known. silu_up _ _ (silu_steps known);
+  returns-clause-nan = λ known. silu_nan _ _ (silu_steps known);
+}
+
+gated_product {𝓁} : (known : gated-known-0 {𝓁})
+    → canonicalize known.from_bits.result
+      ≡ F.mul binary32 (canonicalize known.silu.result) (canonicalize known.args.gate)
+gated_product known =
+    ap canonicalize known.from_bits.ensures.value
+    ∙ known.to_bits.ensures.value
+    ∙ known.product.is
+    ∙ λ i. F.mul binary32 (known.new.ensures.value i) (known.new-2.ensures.value i)
+
+pub gated {𝓁} : gated-needs {𝓁}
+gated = record {
+  returns-clause-near = λ known.
+      gated_near _ _ _ _ known.ranges.gate.0 known.silu.ensures.near (gated_product known);
+  returns-clause-nan = λ known. gated_nan _ _ _ _ known.silu.ensures.nan (gated_product known);
+}
+
+pub vec_silu-loop-i-preserved {𝓁} : vec_silu-loop-i-preserved-goal {𝓁}
+vec_silu-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let xs = known.args.x.now in
+    let v = known.silu-y.result in
+    let P : ℕ → Float → Type 0 = λ j y. (x : Float) → get_elem? xs j ≡ some x → OneSilu x y in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    let this : P i v = λ x at.
+      subst (λ x. OneSilu x v) (same_element xs i _ x known.element-x.is at)
+        (known.silu-y.ensures.near, known.silu-y.ensures.up, known.silu-y.ensures.nan) in
+    subst
+      (λ n. (n ≤ length xs) × (length (set known.loop-i.y i v) ≡ length xs)
+        × Filled P n (set known.loop-i.y i v))
+      (sym known.i.is)
+      (more, length-set known.loop-i.y i v ∙ before.1,
+        filled_next P known.loop-i.y i v before.2 this)
+
+pub vec_silu-returns {𝓁} : vec_silu-returns-goal {𝓁}
+vec_silu-returns known =
+    let before = known.loop-i.invariant in
+    let xs = known.args.x.now in
+    let P : ℕ → Float → Type 0 = λ j y. (x : Float) → get_elem? xs j ≡ some x → OneSilu x y in
+    let done : length known.loop-i.y ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    subst (EachSilu xs) (sym known.end-y)
+      (before.1, λ j x y at out. all_filled P known.loop-i.y _ done before.2 j y out x at)
+
+pub vec_swiglu-loop-i-preserved {𝓁} : vec_swiglu-loop-i-preserved-goal {𝓁}
+vec_swiglu-loop-i-preserved known =
+    let before = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let xs = known.args.x.now in
+    let gs = known.args.g.now in
+    let v = known.gated-y.result in
+    let P : ℕ → Float → Type 0 =
+      λ j y. (x g : Float) → get_elem? xs j ≡ some x → get_elem? gs j ≡ some g → OneGated x g y in
+    let more : i + 1 ≤ length xs = grind only (known.loop-i-test.is, known.len.ensures.value) in
+    let this : P i v = λ x g at gate.
+      subst (λ x. OneGated x g v) (same_element xs i _ x known.element-x.is at)
+        (subst (λ g. OneGated known.element-x.value g v) (same_element gs i _ g known.element-g.is gate)
+          (known.gated-y.ensures.near, known.gated-y.ensures.nan)) in
+    subst
+      (λ n. (n ≤ length xs) × (length (set known.loop-i.y i v) ≡ length xs)
+        × (length gs ≡ length xs)
+        × Filled P n (set known.loop-i.y i v))
+      (sym known.i.is)
+      (more, length-set known.loop-i.y i v ∙ before.1, before.2,
+        filled_next P known.loop-i.y i v before.3 this)
+
+pub vec_swiglu-returns {𝓁} : vec_swiglu-returns-goal {𝓁}
+vec_swiglu-returns known =
+    let before = known.loop-i.invariant in
+    let xs = known.args.x.now in
+    let gs = known.args.g.now in
+    let P : ℕ → Float → Type 0 =
+      λ j y. (x g : Float) → get_elem? xs j ≡ some x → get_elem? gs j ≡ some g → OneGated x g y in
+    let done : length known.loop-i.y ≤ known.loop-i.i =
+      grind only (before.1, known.loop-i-test.is, known.len.ensures.value) in
+    subst (EachGated xs gs) (sym known.end-y)
+      (before.1, λ j x g y at gate out. all_filled P known.loop-i.y _ done before.3 j y out x g at gate)

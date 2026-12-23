@@ -1,0 +1,60 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.elementwise.crate.given use
+    vec_add_f32-given, vec_add_inplace_f32-given,
+    vec_mul_f32-given, vec_mul_inplace_f32-given, vec_scale_f32-given
+from Rattle.elementwise.specs use IsProduct, IsSum
+from native.List use get_elem?, length
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ---- The pattern: a loop over the indices of slices that writes `now[i]` from the inputs at i.
+
+-- P holds at each index below i. `top` is the range's end, and `old` is the output on entry.
+abbrev pub ZippedTo : {A B C : Type 0} (P : A → B → C → Type 0)
+    → (i top : ℕ) (xs : List A) (ys : List B) (old now : List C) → Type 0
+ZippedTo {A} {B} {C} P i top xs ys old now =
+    (i ≤ top) × (top ≡ length old) × (length now ≡ length old)
+    × ((j : ℕ) (x : A) (y : B) (z : C) → j < i
+        → get_elem? xs j ≡ some x → get_elem? ys j ≡ some y → get_elem? now j ≡ some z → P x y z)
+
+-- In place: also, from i on nothing has changed.
+abbrev pub MappedTo : {A : Type 0} (P : A → A → Type 0) → (i top : ℕ) (old now : List A) → Type 0
+MappedTo {A} P i top old now =
+    (i ≤ top) × (top ≡ length old) × (length now ≡ length old)
+    × ((j : ℕ) (x z : A) → j < i → get_elem? old j ≡ some x → get_elem? now j ≡ some z → P x z)
+    × ((j : ℕ) → i ≤ j → get_elem? now j ≡ get_elem? old j)
+
+-- In place with a second input: `ZippedTo` where the first input is the output on entry, and nothing has changed from i on.
+abbrev pub UpdatedTo : {A B : Type 0} (P : A → B → A → Type 0)
+    → (i top : ℕ) (ys : List B) (old now : List A) → Type 0
+UpdatedTo P i top ys old now =
+    (before : ZippedTo P i top old ys old now) × ((j : ℕ) → i ≤ j → get_elem? now j ≡ get_elem? old j)
+
+abbrev pub vec_add_f32 {𝓁} : vec_add_f32-given {𝓁, _}
+vec_add_f32 = record {
+  loop-i = λ now. ZippedTo IsSum now.i now.i-end now.x.now now.y.now now.args.z.old now.z.old;
+}
+
+abbrev pub vec_mul_f32 {𝓁} : vec_mul_f32-given {𝓁, _}
+vec_mul_f32 = record {
+  loop-i = λ now. ZippedTo IsProduct now.i now.i-end now.x.now now.y.now now.args.z.old now.z.old;
+}
+
+abbrev pub vec_scale_f32 {𝓁} : vec_scale_f32-given {𝓁, _}
+vec_scale_f32 = record {
+  loop-i = λ now. MappedTo (λ x z. IsProduct x now.v z) now.i now.i-end now.args.y.old now.y.old;
+}
+
+abbrev pub vec_add_inplace_f32 {𝓁} : vec_add_inplace_f32-given {𝓁, _}
+vec_add_inplace_f32 = record {
+  loop-i = λ now. UpdatedTo IsSum now.i now.i-end now.y.now now.args.z.old now.z.old;
+}
+
+abbrev pub vec_mul_inplace_f32 {𝓁} : vec_mul_inplace_f32-given {𝓁, _}
+vec_mul_inplace_f32 = record {
+  loop-i = λ now. UpdatedTo IsProduct now.i now.i-end now.y.now now.args.z.old now.z.old;
+}

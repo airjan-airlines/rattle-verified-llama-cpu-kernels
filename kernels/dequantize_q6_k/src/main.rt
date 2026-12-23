@@ -1,0 +1,100 @@
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_or };
+
+/// llama.cpp's `GGML_FP16_TO_FP32`.
+#[total]
+pub fn f16_to_f32(h: u16) -> f32
+    ensures finite { h / 1024 % 32 < 31 → specs.half.Decodes h result }
+    ensures infinite { h % 32768 ≡ 31744 → specs.half.IsInfinity h result }
+    ensures nan { 31744 < h % 32768 → specs.half.IsNan result }
+{
+    let bits = h as u32;
+    let sign = bits / 32768 * 2147483648;
+    let exponent = bits / 1024 % 32;
+    let fraction = bits % 1024;
+    if exponent == 31 {
+        f32::from_bits(sign + 2139095040 + fraction * 8192)
+    } else if exponent != 0 {
+        f32::from_bits(sign + (exponent + 112) * 8388608 + fraction * 8192)
+    } else {
+        // The factor is 2^-24 or -2^-24, and a fraction below 1024 times that is exact.
+        fraction as f32 * f32::from_bits(sign + 864026624)
+    }
+}
+
+/// The half in bytes `at` and `at + 1`, low byte first.
+#[total]
+pub fn load_half(x: &[u8], at: usize) -> u16
+    requires { at + 2 ≤ length x.now }
+    ensures { result ≡ get_or x.now at 0 + 256 * get_or x.now (at + 1) 0 }
+{
+    x[at] as u16 + x[at + 1] as u16 * 256
+}
+
+/// `(int8_t) v`
+#[total]
+pub fn signed_byte(v: u8) -> i32
+    ensures value { specs.rational result ≡ specs.signed_byte v }
+    ensures small { specs.IsWithin 128 result }
+{
+    if v < 128 { v as i32 } else { v as i32 - 256 }
+}
+
+/// Quant l of run j of upstream's q1 to q4, before its 32 is taken off. A run has 32 numbers, and a block 8 runs.
+#[total]
+pub fn quant(x: &[u8], at: usize, j: usize, l: usize) -> u8
+    requires inside { at + 210 ≤ length x.now }
+    requires few { j < 8 }
+    requires short { l < 32 }
+    ensures value { result ≡ specs.quant x.now at (j * 32 + l) }
+    ensures small { result < 64 }
+{
+    let lows = x[at + (j / 4 * 64 + (j % 2 * 32 + l))];
+    let highs = x[at + (128 + (j / 4 * 32 + l))];
+    let low = if j % 4 < 2 { lows & 15 } else { lows >> 4 };
+    let high = match j % 4 {
+        0 => highs & 3,
+        1 => (highs >> 2) & 3,
+        2 => (highs >> 4) & 3,
+        _ => (highs >> 6) & 3,
+    };
+    low | (high << 4)
+}
+
+/// `dequantize_row_q6_K`, from the bytes of the blocks.
+#[total]
+pub fn dequantize_row_q6_k(x: &[u8], y: &mut [f32])
+    requires whole { length y.old % 256 ≡ 0 }
+    requires blocks { length x.now ≡ length y.old / 256 * 210 }
+    requires finite { specs.AllFinite x.now }
+    ensures length { length y.new ≡ length y.old }
+    ensures exact { specs.Each specs.IsExactly x.now y.new }
+{
+    let nb = y.len() / 256;
+    let mut b = 0usize;
+    while b < nb {
+        let at = b * 210;
+        let d = f16_to_f32(load_half(x, at + 208));
+        let mut j = 0usize;
+        while j < 8 {
+            let mut l = 0usize;
+            while l < 32 {
+                let sc = signed_byte(x[at + (192 + (j * 2 + l / 16))]);
+                let q = quant(x, at, j, l) as i32 - 32;
+                y[b * 256 + j * 32 + l] = d * sc as f32 * q as f32;
+                l += 1;
+            }
+            j += 1;
+        }
+        b += 1;
+    }
+}
+
+#[total]
+fn main() {
+    // Two blocks of the byte 0xA5: d is -0.0220, each scale -91, and the quants are from -27 to 10.
+    let x = [165u8; 420];
+    let mut y = [0.0f32; 512];
+    dequantize_row_q6_k(&x, &mut y);
+}

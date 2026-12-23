@@ -1,0 +1,86 @@
+-- The error bound, for rationals: what is wanted of s, d and n, however they were computed.
+from Prim.Native.Nat use ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.quantize_q8_k.specs use reach
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌, ◌✕◌
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌≤◌
+from reals.Rational.RatLaws use nat_mono, ℚ_algebra, ≤_trans
+use reals.Solver.Order as Ord
+use native.Nat as NL
+from std.Path use ap, ◌≡◌
+
+abbrev pub Near : ℚ → ℚ → ℚ → Type 0
+Near e a b = abs (a - b) ≤ e
+
+pub nonneg : (x : ℚ) → 𝟘 ≤ abs x
+nonneg = Ord.abs_nonneg ℚ_algebra
+
+pub size-mul : (x y : ℚ) → abs (x * y) ≡ abs x * abs y
+size-mul = Ord.abs-mul ℚ_algebra
+
+-- |x| and its two sides
+pub up : (x : ℚ) → x ≤ abs x
+up = Ord.≤-abs ℚ_algebra
+pub down : (x : ℚ) → neg x ≤ abs x
+down = Ord.neg-≤-abs ℚ_algebra
+
+pub of_eq : {x y : ℚ} → x ≡ y → x ≤ y
+of_eq e = Ord.≤_of_≡ ℚ_algebra _ _ e
+
+-- d is 1/s to within a part e, n is s v to within h, and |n| is at most 127. Then n d is v to within
+-- (h + 127 e) / (1 - e) of |d|, or c |d| for any c with h + 127 e ≤ c (1 - e).
+pub decode : (s d v n h e c : ℚ)
+    → 𝟘 < abs s
+    → 𝟘 ≤ c
+    → Near e (d * s) 𝟙
+    → Near h n (s * v)
+    → abs n ≤ nat 127
+    → h + nat 127 * e ≤ c * (𝟙 - e)
+    → abs (d * n - v) ≤ c * abs d
+decode s d v n h e c S C D N Q fine =
+    let part : abs ((d * s - 𝟙) * n) ≤ e * nat 127 =
+      ≤_trans _ _ _ (of_eq (size-mul (d * s - 𝟙) n))
+        (Ord.mul_mono₂ ℚ_algebra _ _ _ _ (nonneg _) (nonneg _) D Q) in
+    let split : (d * n - v) * s ≡ (d * s - 𝟙) * n + (n - s * v) = ring (reify atom) unfold alike in tt in
+    let left : abs ((d * n - v) * s) ≤ e * nat 127 + h =
+      ≤_trans _ _ _ (of_eq (ap abs split))
+        (≤_trans _ _ _ (Ord.abs-add ℚ_algebra _ _) (Ord.add-le-add ℚ_algebra _ _ _ _ part N)) in
+    let low : 𝟙 - e ≤ abs d * abs s =
+      lin (down (d * s - 𝟙) & D & up (d * s) & size-mul d s) (reify atom) unfold follows in tt in
+    Ord.mul_cancel ℚ_algebra _ _ _ S
+      (lin (left & size-mul (d * n - v) s & fine & C ✕ low) (reify atom) unfold follows in tt)
+
+-- How far d * 127 is from -p, where s is -127/p to within a part u.
+pub scaled : (s d p e u c : ℚ)
+    → 𝟘 < abs s
+    → 𝟘 ≤ c
+    → Near e (d * s) 𝟙
+    → Near (u * nat 127) (s * p) (neg (nat 127))
+    → nat 127 * (e + u) ≤ c * (nat 127 * (𝟙 - u))
+    → abs (nat 127 * d + p) ≤ c * abs p
+scaled s d p e u c S C D P fine =
+    let part : abs (nat 127 * (d * s - 𝟙)) ≤ nat 127 * e =
+      Ord.abs-≤ ℚ_algebra _ _
+        (lin (up (d * s - 𝟙) & D) (reify atom) unfold follows in tt)
+        (lin (down (d * s - 𝟙) & D) (reify atom) unfold follows in tt) in
+    let split : (nat 127 * d + p) * s ≡ nat 127 * (d * s - 𝟙) + (s * p - neg (nat 127)) =
+      ring (reify atom) unfold alike in tt in
+    let left : abs ((nat 127 * d + p) * s) ≤ nat 127 * e + u * nat 127 =
+      ≤_trans _ _ _ (of_eq (ap abs split))
+        (≤_trans _ _ _ (Ord.abs-add ℚ_algebra _ _) (Ord.add-le-add ℚ_algebra _ _ _ _ part P)) in
+    let low : nat 127 * (𝟙 - u) ≤ abs p * abs s =
+      lin (up (s * p - neg (nat 127)) & P & down (s * p) & size-mul s p) (reify atom)
+        unfold follows in tt in
+    Ord.mul_cancel ℚ_algebra _ _ _ S
+      (lin (left & size-mul (nat 127 * d + p) s & fine & C ✕ low) (reify atom) unfold follows in tt)
+
+pub N_lt : (m n : ℕ) → nat m < nat n → N.◌<◌ m n
+N_lt m n h = NL.lt_of_not-le λ k. h (nat_mono n m k)
+
+-- An integer beside a number that is at most 127 (1 + 2^-24) + 2^-18 in size is at most 127.
+pub small : (n : ℕ) (m w : ℚ)
+    → Near (1 // 2) (nat n) m → Near (1 // (2 ^ 18)) m w → abs w ≤ reach → N.◌≤◌ n 127
+small n m w a b c =
+    let below : nat n < nat 128 =
+      lin (up (nat n - m) & a & up (m - w) & b & up w & c) (reify atom) unfold follows in tt in
+    NL.le_of_suc-le-suc (N_lt n 128 below)

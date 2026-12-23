@@ -1,0 +1,229 @@
+-- One number of a block, from the floats that the loops hold to its rounded value.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌, ◌/◌
+from Rattle.dequantize_q4_k.crate.proofs.Products use
+    Short, difference_rounds, half_short, product_exact, rounded_near, short_grow, short_held, short_times, units
+from Rattle.dequantize_q4_k.crate.proofs.Half use cast_is
+from Rattle.dequantize_q4_k.specs use IsNear, Rounds, byte, d, dmin, exact, min_of, number, packed, quant, scale
+from Rattle.dequantize_q4_k.specs.Half use Decodes, exponent, value
+from RattleFloats.Ieee use Float, binary32, fin, inf, is_nan, mul, nan, round, sub
+from RattleFloats.Proofs.Held use Multiple-sub
+from RattleFloats.Value use HasVal, fl, val
+from native.Bits use bit_and-sub-one, bit_or_comm, mul-two-pow-bit_or
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from reals.Rational.Rat use abs, ℚ, ◌*◌, ◌-◌, ◌//◌ as ◌//◌, ◌≤◌ as ◌≤ℚ◌
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev whole : ℕ → Float
+whole n = round binary32 false n 1
+
+-- The four operations on a pair of halves h, g, and three packed numbers. None of the results is a NaN.
+pub record Steps (h g s m q : ℕ) (x c : Float) : Type 0 where
+  pub scaled : HasVal (mul binary32 x (whole s)) (value h * RattleFloats.Value.signed false (s // 1))
+  pub least : HasVal (mul binary32 c (whole m)) (value g * RattleFloats.Value.signed false (m // 1))
+  pub large : HasVal (mul binary32 (mul binary32 x (whole s)) (whole q)) (value h * (s // 1) * (q // 1))
+  pub all : Rounds (value h * (s // 1) * (q // 1) - value g * (m // 1))
+      (sub binary32 (mul binary32 (mul binary32 x (whole s)) (whole q)) (mul binary32 c (whole m)))
+
+pub steps : (h g s m q : ℕ) (x c : Float)
+    → exponent h < 31 → exponent g < 31 → s ≤ 63 → m ≤ 63 → q ≤ 15
+    → Decodes h x → Decodes g c → Steps h g s m q x c
+steps h g s m q x c h_fin g_fin s_few m_few q_few (x_is, _) (c_is, _) =
+    let one = short_times false s 63 s_few (half_short h h_fin) in
+    let low = short_times false m 63 m_few (half_short g g_fin) in
+    let two = short_times false q 15 q_few one in
+    let scaled = product_exact x _ _ _ x_is (cast_is s (omega only s_few)).0 (short_grow omega one) in
+    let least = product_exact c _ _ _ c_is (cast_is m (omega only m_few)).0 (short_grow omega low) in
+    let large = product_exact _ _ _ _ scaled (cast_is q (omega only q_few)).0 (short_grow omega two) in
+    record {
+      scaled = scaled; least = least; large = large;
+      all = difference_rounds _ _ _ _ large least two low omega omega;
+    }
+
+pub not_nan : {q : ℚ} (x : Float) → HasVal x q → is_nan x ≡ false
+not_nan (fin _ _ _) _ = refl
+not_nan (inf _) _ = refl
+not_nan (nan _ _ _) (never, _) = absurd never
+
+-- ---- Bits
+
+pub and_low : (x : ℕ) → (bit_and x 63 ≡ x % 64) × (bit_and x 15 ≡ x % 16)
+and_low x = (bit_and-sub-one x 64 omega refl, bit_and-sub-one x 16 omega refl)
+
+pub joined : (a t : ℕ) → a < 16 → bit_or a (t N.* 16) ≡ a + t N.* 16
+joined a t h = bit_or_comm a (t N.* 16) ∙ mul-two-pow-bit_or 4 t a h ∙ omega
+
+-- ---- Bytes of a list
+
+abbrev pub AllBytes : List ℕ → Type 0
+AllBytes l = (i x : ℕ) → get_elem? l i ≡ some x → x < 256
+
+pub is_get_or : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ some x → get_or l i 0 ≡ x
+is_get_or [] i x e = grind
+is_get_or (y ∷ l) zero x e = grind
+is_get_or (y ∷ l) (suc i) x e = is_get_or l i x e
+
+pub byte_small : (l : List ℕ) → AllBytes l → (i : ℕ) → get_or l i 0 < 256
+byte_small [] h i = omega
+byte_small (y ∷ l) h zero = h 0 y refl
+byte_small (y ∷ l) h (suc i) = byte_small l (λ j x e. h (suc j) x e) i
+
+mod _ (x : List ℕ) (bytes : AllBytes x) (at : ℕ) where
+  pub scale_small : (j : ℕ) → scale x at j ≤ 63
+  scale_small j =
+      let a = byte_small x bytes (at + (4 + j)) in
+      let b = byte_small x bytes (at + (4 + (j + 4))) in
+      let c = byte_small x bytes (at + (4 + (j N.- 4))) in grind_qf only (a, b, c)
+
+  pub min_small : (j : ℕ) → min_of x at j ≤ 63
+  min_small j =
+      let a = byte_small x bytes (at + (4 + j)) in
+      let b = byte_small x bytes (at + (4 + (j + 4))) in grind_qf only (a, b)
+
+  pub quant_small : (k : ℕ) → quant x at k ≤ 15
+  quant_small k =
+      let a = byte_small x bytes (at + (16 + k / 64 N.* 32 + k % 32)) in grind_qf only a
+
+-- ---- Where number i of the row is
+
+pub place : (b j l : ℕ) → j < 8 → l < 32
+    → let i = b N.* 256 + j N.* 32 + l in
+      (i / 256 ≡ b) × (i % 256 / 32 ≡ j) × (i % 256 / 64 ≡ j / 2) × (i % 256 % 32 ≡ l) × (i % 256 % 64 / 32 ≡ j % 2)
+place b j l j_few l_few = (omega, omega, omega, omega, omega)
+
+-- The quant in byte v, by the parity of j
+pub quant_is : (x : List ℕ) (b j l v : ℕ) → j < 8 → l < 32
+    → get_or x (b N.* 144 + 16 + j / 2 N.* 32 + l) 0 ≡ v
+    → quant x (b N.* 144) ((b N.* 256 + j N.* 32 + l) % 256) ≡ cond (eqb (j % 2) 0) (v % 16) (v / 16)
+quant_is x b j l v j_few l_few is =
+    let k = (b N.* 256 + j N.* 32 + l) % 256 in
+    let (_, _, group, inside, half) = place b j l j_few l_few in
+    let where_is : b N.* 144 + (16 + k / 64 N.* 32 + k % 32) ≡ b N.* 144 + 16 + j / 2 N.* 32 + l =
+      omega only (group, inside) in
+    let which : ltb (k % 64) 32 ≡ eqb (j % 2) 0 = grind_qf only half in
+    ap₂ (λ t u. cond t (u % 16) (u / 16)) which (ap (λ n. get_or x n 0) where_is ∙ is)
+
+-- What the innermost loop writes at place i is number i, rounded.
+mod _ (x : List ℕ) (bytes : AllBytes x) (b j l : ℕ) (j_few : j < 8) (l_few : l < 32)
+    (h_fin : exponent (d x (b N.* 144)) < 31) (g_fin : exponent (dmin x (b N.* 144)) < 31) where
+  pub parts : (q : ℕ) (f c : Float)
+      → q ≡ quant x (b N.* 144) ((b N.* 256 + j N.* 32 + l) % 256)
+      → Decodes (d x (b N.* 144)) f → Decodes (dmin x (b N.* 144)) c
+      → Steps (d x (b N.* 144)) (dmin x (b N.* 144)) (scale x (b N.* 144) j) (min_of x (b N.* 144) j) q f c
+  parts q f c q_is =
+      steps _ _ _ _ _ f c h_fin g_fin (scale_small x bytes _ j) (min_small x bytes _ j)
+        (rw q_is (quant_small x bytes _ _))
+
+  pub written : (q : ℕ) (f c : Float)
+      → q ≡ quant x (b N.* 144) ((b N.* 256 + j N.* 32 + l) % 256)
+      → Decodes (d x (b N.* 144)) f → Decodes (dmin x (b N.* 144)) c
+      → Rounds (exact x (b N.* 256 + j N.* 32 + l))
+          (sub binary32 (mul binary32 (mul binary32 f (whole (scale x (b N.* 144) j))) (whole q))
+            (mul binary32 c (whole (min_of x (b N.* 144) j))))
+  written q f c q_is f_is c_is =
+      let i = b N.* 256 + j N.* 32 + l in
+      let (block, group, _, _, _) = place b j l j_few l_few in
+      let same : exact x i
+          ≡ value (d x (b N.* 144)) * (scale x (b N.* 144) j // 1) * (q // 1) - value (dmin x (b N.* 144)) * (min_of x (b N.* 144) j // 1) =
+        ap₂ (λ (n k : ℕ). value (d x (n N.* 144)) * (scale x (n N.* 144) k // 1) * (quant x (n N.* 144) (i % 256) // 1) - value (dmin x (n N.* 144)) * (min_of x (n N.* 144) k // 1)) block group
+        ∙ ap (λ (n : ℕ). value (d x (b N.* 144)) * (scale x (b N.* 144) j // 1) * (n // 1) - value (dmin x (b N.* 144)) * (min_of x (b N.* 144) j // 1)) (sym q_is) in
+      rw same (parts q f c q_is f_is c_is).all
+
+pub near_of_rounds : (x : List ℕ) → AllBytes x → (i : ℕ) (r : Float)
+    → exponent (d x (i / 256 N.* 144)) < 31 → exponent (dmin x (i / 256 N.* 144)) < 31
+    → Rounds (exact x i) r → IsNear (exact x i) r
+near_of_rounds x bytes i r h_fin g_fin (fine, is) =
+    let at = i / 256 N.* 144 in
+    let k = i % 256 in
+    let one = short_times false _ 63 (scale_small x bytes at (k / 32)) (half_short _ h_fin) in
+    let two = short_times false _ 15 (quant_small x bytes at k) one in
+    let low = short_times false _ 63 (min_small x bytes at (k / 32)) (half_short _ g_fin) in
+    (fine, rw is (rounded_near (exact x i) (Multiple-sub binary32 0 _ _ (units two) (units low))))
+
+-- ---- What `get_scale_min_k4` computes, for v and w in the bytes that it reads
+
+at_byte : (x : List ℕ) (at q i v : ℕ) → q ≡ at + 4 → get_or x (q + i) 0 ≡ v → packed x at i ≡ v
+at_byte x at q i v q_is is =
+    let same : at + (4 + i) ≡ q + i = omega only q_is in ap (λ n. get_or x n 0) same ∙ is
+
+top_bits : (w : ℕ) → w < 256 → w / 2 ^ 6 N.* 2 ^ 4 % 2 ^ 8 ≡ w / 64 N.* 16
+top_bits w small = omega only small
+
+mod _ (x : List ℕ) (at q j : ℕ) (q_is : q ≡ at + 4) where
+  pub scale_low : (v : ℕ) → j < 4 → get_or x (q + j) 0 ≡ v → bit_and v 63 ≡ scale x at j
+  scale_low v few is =
+      let first : ltb j 4 ≡ true = grind_qf only few in
+      rw (first, at_byte x at q j v q_is is) (and_low v).0
+
+  pub min_low : (v : ℕ) → j < 4 → get_or x (q + (j + 4)) 0 ≡ v → bit_and v 63 ≡ min_of x at j
+  min_low v few is =
+      let first : ltb j 4 ≡ true = grind_qf only few in
+      rw (first, at_byte x at q (j + 4) v q_is is) (and_low v).0
+
+  pub scale_high : (v w : ℕ) → 4 ≤ j → w < 256
+      → get_or x (q + (j + 4)) 0 ≡ v → get_or x (q + (j N.- 4)) 0 ≡ w
+      → bit_or (bit_and v 15) (w / 2 ^ 6 N.* 2 ^ 4 % 2 ^ 8) ≡ scale x at j
+  scale_high v w many w_small v_is w_is =
+      let last : ltb j 4 ≡ false = grind_qf only many in
+      rw (last, at_byte x at q (j + 4) v q_is v_is, at_byte x at q (j N.- 4) w q_is w_is)
+        (ap₂ bit_or (and_low v).1 (top_bits w w_small) ∙ joined (v % 16) (w / 64) omega)
+
+  pub min_high : (v w : ℕ) → 4 ≤ j → v < 256 → w < 256
+      → get_or x (q + (j + 4)) 0 ≡ v → get_or x (q + j) 0 ≡ w
+      → bit_or (v / 2 ^ 4) (w / 2 ^ 6 N.* 2 ^ 4 % 2 ^ 8) ≡ min_of x at j
+  min_high v w many v_small w_small v_is w_is =
+      let last : ltb j 4 ≡ false = grind_qf only many in
+      rw (last, at_byte x at q (j + 4) v q_is v_is, at_byte x at q j w q_is w_is)
+        (ap (bit_or (v / 2 ^ 4)) (top_bits w w_small) ∙ joined (v / 16) (w / 64) (omega only v_small))
+
+-- ---- One turn of the innermost loop, in the names that the code has for things
+
+read : (x : List ℕ) (m n : ℕ) → m ≡ n → get_or x m 0 ≡ get_or x n 0
+read x _ _ is = ap (λ n. get_or x n 0) is
+
+pub record Turn (x : List ℕ) (i : ℕ) (e m1 : Float) (q : ℕ) : Type 0 where
+  pub product : is_nan (mul binary32 e (whole q)) ≡ false
+  pub sum : is_nan (sub binary32 (mul binary32 e (whole q)) m1) ≡ false
+  pub rounds : Rounds (exact x i) (sub binary32 (mul binary32 e (whole q)) m1)
+
+pub turn : (x : List ℕ) (bytes : AllBytes x) (b j l at h g s m v q : ℕ) (f c e m1 : Float)
+    → j < 8 → l < 32
+    → exponent (d x (b N.* 144)) < 31 × exponent (dmin x (b N.* 144)) < 31
+    → at ≡ b N.* 144
+    → h ≡ get_or x at 0 + 256 N.* get_or x (at + 1) 0
+    → g ≡ get_or x (at + 2) 0 + 256 N.* get_or x (at + 2 + 1) 0
+    → s ≡ scale x at j → m ≡ min_of x at j
+    → get_or x (at + 16 + j / 2 N.* 32 + l) 0 ≡ v
+    → q ≡ cond (eqb (j % 2) 0) (v % 16) (v / 16)
+    → (exponent h < 31 → Decodes h f) → (exponent g < 31 → Decodes g c)
+    → e ≡ mul binary32 f (whole s) → m1 ≡ mul binary32 c (whole m)
+    → Turn x (b N.* 256 + j N.* 32 + l) e m1 q
+turn x bytes b j l at h g s m v q f c e m1 j_few l_few (h_fin, g_fin) at_is h_is g_is s_is m_is v_is q_is f_is c_is e_is m1_is =
+    let block = b N.* 144 in
+    let h_same : h ≡ d x block =
+      h_is ∙ ap₂ (λ (u w : ℕ). u + 256 N.* w) (read x at (block + 0) (omega only at_is)) (read x (at + 1) (block + 1) (omega only at_is)) in
+    let g_same : g ≡ dmin x block =
+      g_is ∙ ap₂ (λ (u w : ℕ). u + 256 N.* w) (read x (at + 2) (block + 2) (omega only at_is)) (read x (at + 2 + 1) (block + 3) (omega only at_is)) in
+    let s_same : s ≡ scale x block j = s_is ∙ ap (λ n. scale x n j) at_is in
+    let m_same : m ≡ min_of x block j = m_is ∙ ap (λ n. min_of x n j) at_is in
+    let q_same : q ≡ quant x block ((b N.* 256 + j N.* 32 + l) % 256) =
+      q_is ∙ sym (quant_is x b j l v j_few l_few (ap (λ n. get_or x (n + 16 + j / 2 N.* 32 + l) 0) (sym at_is) ∙ v_is)) in
+    let f_dec : Decodes (d x block) f = subst (λ n. Decodes n f) h_same (f_is (subst (λ n. exponent n < 31) (sym h_same) h_fin)) in
+    let c_dec : Decodes (dmin x block) c = subst (λ n. Decodes n c) g_same (c_is (subst (λ n. exponent n < 31) (sym g_same) g_fin)) in
+    let e_same : e ≡ mul binary32 f (whole (scale x block j)) = e_is ∙ ap (λ n. mul binary32 f (whole n)) s_same in
+    let m1_same : m1 ≡ mul binary32 c (whole (min_of x block j)) = m1_is ∙ ap (λ n. mul binary32 c (whole n)) m_same in
+    let all = parts x bytes b j l j_few l_few h_fin g_fin q f c q_same f_dec c_dec in
+    let done = written x bytes b j l j_few l_few h_fin g_fin q f c q_same f_dec c_dec in
+    rw (e_same, m1_same) record { product = not_nan _ all.large; sum = not_nan _ all.all; rounds = done; }
+
+pub even_quant : (j v : ℕ) → j % 2 ≡ 0 → bit_and v 15 ≡ cond (eqb (j % 2) 0) (v % 16) (v / 16)
+even_quant j v even =
+    let way : eqb (j % 2) 0 ≡ true = grind_qf only even in rw way (and_low v).1
+
+pub odd_quant : (j v : ℕ) → ¬ (j % 2 ≡ 0) → v / 2 ^ 4 ≡ cond (eqb (j % 2) 0) (v % 16) (v / 16)
+odd_quant j v odd =
+    let way : eqb (j % 2) 0 ≡ false = grind_qf only odd in rw way refl

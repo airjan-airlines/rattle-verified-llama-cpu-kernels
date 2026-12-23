@@ -1,0 +1,71 @@
+
+// ---- The harness, which stands where the kernel has `main`. It reads cases, and writes each block's two
+// integer sums and each row's result, as little-endian words.
+
+use std::io;
+
+#[partial]
+fn byte(bytes: &[u8], at: &mut usize) -> u8 {
+    let b = bytes[*at];
+    *at += 1;
+    b
+}
+
+#[partial]
+fn word(bytes: &[u8], at: &mut usize) -> u32 {
+    let a = [byte(bytes, at), byte(bytes, at), byte(bytes, at), byte(bytes, at)];
+    u32::from_le_bytes(a)
+}
+
+#[partial]
+fn put(out: &mut Vec<u8>, w: u32) {
+    for b in w.to_le_bytes() {
+        out.push(b);
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        match io::read(0, &mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                let mut k = 0usize;
+                while k < n {
+                    bytes.push(buffer[k]);
+                    k += 1;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let nb = word(&bytes, &mut at);
+        let mut xs: Vec<BlockQ4K> = Vec::new();
+        let mut ys: Vec<BlockQ8K> = Vec::new();
+        let mut i = 0u32;
+        while i < nb {
+            let mut x = BlockQ4K { scales: [0; 12], qs: [0; 128], d: f32::from_bits(word(&bytes, &mut at)), dmin: f32::from_bits(word(&bytes, &mut at)) };
+            let mut k = 0usize;
+            while k < 12 { x.scales[k] = byte(&bytes, &mut at); k += 1; }
+            k = 0;
+            while k < 128 { x.qs[k] = byte(&bytes, &mut at); k += 1; }
+            let mut y = BlockQ8K { d: f32::from_bits(word(&bytes, &mut at)), qs: [0; 256], bsums: [0; 16] };
+            k = 0;
+            while k < 256 { y.qs[k] = i8::from_le_bytes([byte(&bytes, &mut at)]); k += 1; }
+            k = 0;
+            while k < 16 { y.bsums[k] = i16::from_le_bytes([byte(&bytes, &mut at), byte(&bytes, &mut at)]); k += 1; }
+            put(&mut out, u32::from_le_bytes(quants_sum(&x.scales, &x.qs, &y.qs).to_le_bytes()));
+            put(&mut out, u32::from_le_bytes(mins_sum(&x.scales, &y.bsums).to_le_bytes()));
+            xs.push(x);
+            ys.push(y);
+            i += 1;
+        }
+        put(&mut out, vec_dot(&xs, &ys).to_bits());
+    }
+    let _ = io::write_all(1, &out);
+}

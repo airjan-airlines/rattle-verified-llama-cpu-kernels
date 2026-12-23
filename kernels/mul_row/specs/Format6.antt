@@ -1,0 +1,74 @@
+-- Copied by copy-parts.sh from kernels/dequantize_q6_k/specs/Lib.antt. Don't edit it here.
+-- What a row of q6_K blocks stands for, read straight from its bytes as a GGUF file holds them (`block_q6_K`).
+-- A block has 210 bytes for 256 numbers: 128 with the low 4 bits of the quants, 64 with their high 2 bits, 16 scales
+-- (signed), and `d` (2).
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mul_row.specs.Half use exponent, value
+from RattleFloats.Value use HasVal
+from RattleIeee.Float use Float
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from reals.Rational.Rat use nat, neg, ℚ, ◌*◌, ◌-◌
+from std.Bool use cond
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- A byte read as a signed number, by two's complement
+abbrev pub signed_byte : ℕ → ℚ
+signed_byte v = cond (ltb v 128) (nat v) (nat v - nat 256)
+
+-- The parts of the block that starts at byte `at` of the row x.
+mod _ (x : List ℕ) (at : ℕ) where
+  abbrev pub byte : ℕ → ℕ
+  byte i = get_or x (at + i) 0
+
+  -- A half is stored with its low byte first.
+  abbrev pub d : ℕ
+  d = byte 208 + 256 *ℕ byte 209
+
+  -- 16 numbers share a scale.
+  abbrev pub scale : ℕ → ℚ
+  scale k = signed_byte (byte (192 + k / 16))
+
+  -- 128 numbers have 64 bytes for the low 4 bits: numbers 0 to 63 the low halves, and 64 to 127 the high halves.
+  abbrev pub low : ℕ → ℕ
+  low k =
+      cond (ltb (k % 128) 64) (byte (k / 128 *ℕ 64 + k % 64) % 16) (byte (k / 128 *ℕ 64 + k % 64) / 16)
+
+  -- They have 32 bytes for the high 2 bits, each for four numbers that are 32 apart, from its lowest bits up.
+  abbrev pub high : ℕ → ℕ
+  high k = byte (128 + (k / 128 *ℕ 32 + k % 32)) / 4 ^ (k % 128 / 32) % 4
+
+  -- 6 bits, from 0 to 63, that stand for -32 to 31
+  abbrev pub quant : ℕ → ℕ
+  quant k = low k + high k *ℕ 16
+
+  -- Number k of the block, for k < 256
+  abbrev pub number : ℕ → ℚ
+  number k = value d * scale k * (nat (quant k) - nat 32)
+
+-- Number i of the row
+abbrev pub exact : List ℕ → ℕ → ℚ
+exact x i = number x (i / 256 *ℕ 210) (i % 256)
+
+-- No `d` is an infinity or a NaN.
+abbrev pub AllFinite : List ℕ → Type 0
+AllFinite x = (b : ℕ) → b < length x / 210 → exponent (d x (b *ℕ 210)) < 31
+
+-- r is finite, and its value is q: there is no error.
+abbrev pub IsExactly : ℚ → Float → Type 0
+IsExactly q r = HasVal r q
+
+abbrev pub Each : (ℚ → Float → Type 0) → List ℕ → List Float → Type 0
+Each P x y = (i : ℕ) (r : Float) → get_elem? y i ≡ some r → P (exact x i) r
+
+-- For the helpers' contracts: the integer z as a rational
+abbrev pub rational : ℤ → ℚ
+rational (pos n) = nat n
+rational (negsuc n) = neg (nat (suc n))
+
+abbrev pub IsWithin : ℕ → ℤ → Type 0
+IsWithin n z = magnitude z ≤ n

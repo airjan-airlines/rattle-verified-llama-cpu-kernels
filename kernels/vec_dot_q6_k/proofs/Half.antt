@@ -1,0 +1,35 @@
+-- Copied by copy-format.sh from kernels/dequantize_q6_k/specs/Half.antt. Don't edit it here.
+-- What a half (IEEE 754 binary16) stands for, stated from its three fields and not from any code.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from RattleFloats.Value use HasVal, signed
+from RattleIeee.Float use Float, inf, is_nan, is_sign_negative
+from native.Bool use eqb, leb
+from reals.Rational.Rat use ℚ, ◌//◌
+from std.Bool use Bool, cond, true
+from std.Path use ◌≡◌
+
+abbrev pub negative : ℕ → Bool
+negative h = leb 32768 h
+
+abbrev pub exponent : ℕ → ℕ
+exponent h = h / 1024 % 32
+
+abbrev pub fraction : ℕ → ℕ
+fraction h = h % 1024
+
+-- (-1)^s * 0.t * 2^-14 for a subnormal, and (-1)^s * 1.t * 2^(x - 15) for the others, over 2^25.
+abbrev pub magnitude : ℕ → ℕ
+magnitude h =
+    cond (eqb (exponent h) 0) (fraction h * 2) ((1024 + fraction h) * 2 ^ exponent h)
+
+abbrev pub value : ℕ → ℚ
+value h = signed (negative h) (magnitude h // (2 ^ 25))
+
+abbrev pub Decodes : ℕ → Float → Type 0
+Decodes h r = HasVal r (value h) × (is_sign_negative r ≡ negative h)
+
+abbrev pub IsInfinity : ℕ → Float → Type 0
+IsInfinity h r = r ≡ inf (negative h)
+
+abbrev pub IsNan : Float → Type 0
+IsNan r = is_nan r ≡ true

@@ -1,0 +1,325 @@
+-- What each float operation of the kernel gives.
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.quantize_q8_k.crate.proofs.Math use N_lt, Near, down as down_side, nonneg, of_eq, size-mul, small, up as up_side
+from Rattle.quantize_q8_k.specs use InRange as Quant, int, reach, slack, tiny, usual
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary32, closest, down, fin, fits, ties_even, to_signed, to_whole, up
+from RattleFloats.Proofs.Closest use closest_near
+from RattleFloats.Proofs.FloatOps use InRange, div_val, mul_val, round_gives
+from RattleFloats.Proofs.Fractions use //_le_iff, //_mono, //_pos, //_same
+from RattleFloats.Proofs.RoundRat use fl-nat
+from RattleFloats.Proofs.Rounding use fl-neg, fl_error_in_binade, fl_error_normal
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T, pow_mono, pow_pos
+from RattleFloats.Value use HasVal, IsFinite, fl, largest, least_normal, signed, val
+from RattleIntegers.Integer use neg_ℤ, negsuc, pos, ℤ
+from RattleSep.Proofs.Ieee.Class use fits→Proper
+from RattleSep.Proofs.Ieee.Fits use down_pos
+use native.Nat as NL
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌/◌, ◌<◌, ◌≤◌
+use reals.Rational.RatLaws as QL
+from reals.Rational.RatLaws use ℚ_algebra, ≤_trans
+use reals.Solver.Order as Ord
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- to the nearest integer
+
+-- As `closest_half` of RattleFloats.Proofs.Whole, which is private.
+closest_half : (a c : ℕ) → N.◌<◌ 0 c → Near (1 // 2) (nat (closest a c)) (a // c)
+closest_half a c C =
+    let w = closest a c in
+    let (lo, hi) = closest_near a c C in
+    let P : 𝟘 < nat c = //_pos c 1 C omega in
+    let below : nat 2 * (nat w * nat c) ≤ nat 2 * nat a + nat c =
+      subst₂ ◌≤◌ (QL.nat-mul 2 _ ∙ ap (λ z. nat 2 * z) (QL.nat-mul w c))
+        (QL.nat-add _ c ∙ ap (λ z. z + nat c) (QL.nat-mul 2 a)) (QL.nat_mono _ _ lo) in
+    let above : nat 2 * nat a ≤ nat 2 * (nat w * nat c) + nat c =
+      subst₂ ◌≤◌ (QL.nat-mul 2 a)
+        (QL.nat-add _ c ∙ ap (λ z. z + nat c) (QL.nat-mul 2 _ ∙ ap (λ z. nat 2 * z) (QL.nat-mul w c)))
+        (QL.nat_mono _ _ hi) in
+    let p : nat 2 * nat w ≤ nat 2 * a // c + 𝟙 =
+      Ord.mul_cancel ℚ_algebra _ _ _ P
+        (lin (below & QL.//-mul a c C) (reify atom) unfold follows in tt) in
+    let q : nat 2 * a // c ≤ nat 2 * nat w + 𝟙 =
+      Ord.mul_cancel ℚ_algebra _ _ _ P
+        (lin (above & QL.//-mul a c C) (reify atom) unfold follows in tt) in
+    Ord.abs-≤ ℚ_algebra _ _ (lin p (reify atom) unfold follows in tt)
+      (lin q (reify atom) unfold follows in tt)
+
+signed_size : (s : Bool) (q : ℚ) → 𝟘 ≤ q → abs (signed s q) ≡ q
+signed_size false q h = Ord.abs_of_nonneg ℚ_algebra q h
+signed_size true q h = Ord.abs-neg ℚ_algebra q ∙ Ord.abs_of_nonneg ℚ_algebra q h
+
+fl-signed : (s : Bool) (n : ℕ) → N.◌≤◌ n (2 ^ 24) → fl binary32 (signed s (nat n)) ≡ signed s (nat n)
+fl-signed false n h = fl-nat binary32 n h
+fl-signed true n h = fl-neg binary32 _ ∙ ap neg (fl-nat binary32 n h)
+
+small_round : (s : Bool) (n : ℕ) → N.◌≤◌ n 127 → HasVal (F.round binary32 s n 1) (signed s (nat n))
+small_round s n h =
+    let size : abs (signed s (nat n)) ≤ nat 127 =
+      subst (λ z. z ≤ nat 127) (sym (signed_size s _ (QL.//_nonneg n 1))) (QL.nat_mono n _ h) in
+    let within : InRange binary32 (signed s (nat n)) =
+      (lin (size & down_side (signed s (nat n))) (reify atom) unfold follows in tt,
+        lin (size & up_side (signed s (nat n))) (reify atom) unfold follows in tt) in
+    let (fine, v) = round_gives binary32 s n 1 omega (inl within) in
+    (fine, v ∙ fl-signed s n omega)
+
+nat_inj : (i j : ℕ) → nat i ≡ nat j → i ≡ j
+nat_inj i j e = NL.le_antisymm (QL.nat_reflects i j (of_eq e)) (QL.nat_reflects j i (of_eq (sym e)))
+
+capped : (t : Bool) (w n : ℕ) → w ≡ n → N.◌≤◌ n 127
+    → let q = cond t (neg_ℤ (pos (N.min w 128))) (pos (N.min w 127)) in (int q ≡ signed t (nat n)) × Quant q
+capped false w n is h =
+    let e : N.min w 127 ≡ n = omega in (ap nat e, omega)
+capped true w n is h = let e : N.min w 128 ≡ n = omega in below n (N.min w 128) e h
+  where
+    below : (n k : ℕ) → k ≡ n → N.◌≤◌ n 127 → (int (neg_ℤ (pos k)) ≡ neg (nat n)) × Quant (neg_ℤ (pos k))
+    below n zero e h = (subst (λ z. nat 0 ≡ neg (nat z)) e (ring (reify atom) unfold alike in tt), omega)
+    below n (suc k) e h = (ap (λ z. neg (nat z)) e, omega)
+
+-- A cast of a whole number up to 127.
+cast_whole : (r : Float) (s : Bool) (n : ℕ)
+    → HasVal r (signed s (nat n)) → N.◌≤◌ n 127 → (int (to_signed 7 r) ≡ val r) × Quant (to_signed 7 r)
+unfolding val
+cast_whole (fin t m e) s n is h =
+    let a = N.◌*◌ m (up e) in
+    let C = down_pos e in
+    let same : a // down e ≡ nat n =
+      sym (signed_size t _ (QL.//_nonneg a (down e))) ∙ ap abs is.1 ∙ signed_size s _ (QL.//_nonneg n 1) in
+    let crossed : nat a ≡ nat (N.◌*◌ n (down e)) =
+      sym (QL.//-mul a _ C) ∙ ap (λ z. z * nat (down e)) same ∙ sym (QL.nat-mul n _) in
+    let whole : N.◌/◌ a (down e) ≡ n =
+      ap (λ (z : ℕ). N.◌/◌ z (down e)) (nat_inj a _ crossed) ∙ NL.mul-div_cancel n C in
+    let (value, range) = capped t _ n whole h in
+    (value ∙ ap (signed t) (sym same), range)
+cast_whole (F.inf _) _ _ is _ = absurd is.0
+cast_whole (F.nan _ _ _) _ _ is _ = absurd is.0
+
+-- ---- values of the format
+
+-- 127/2^128 and one unit in the last place, 2^-145
+abbrev next : ℚ
+next = N.◌+◌ (N.◌*◌ 127 (2 ^ 17)) 1 // (2 ^ 145)
+
+scaled_up : (m j k : ℕ) → N.◌≤◌ (suc j) k → m // (2 ^ suc j) ≡ N.◌*◌ m (2 ^ N.◌-◌ k (suc j)) // (2 ^ k)
+scaled_up m j k h = //_same m (2 ^ suc j) _ (2 ^ k) (pow_pos (suc j)) (pow_pos k) (
+    ap (λ (z : ℕ). N.◌*◌ m z)
+        (ap (λ z. 2 ^ z) {x = k} {y = N.◌+◌ (N.◌-◌ k (suc j)) (suc j)} omega ∙ NL.pow-add 2 (N.◌-◌ k (suc j)) (suc j))
+    ∙ sym (NL.mul_assoc m _ _))
+
+-- What tiny < a / c says of a and c.
+more : (a c : ℕ) → N.◌<◌ 0 c → tiny < a // c → N.◌<◌ (N.◌*◌ 127 c) (N.◌*◌ a (2 ^ 128))
+more a c C t = NL.lt_of_not-le λ h. t ((//_le_iff a c 127 (2 ^ 128) C omega).1 h)
+
+gap : (m : ℕ) (e : ℤ) → N.◌<◌ m (2 ^ 24) → tiny < N.◌*◌ m (up e) // down e → next ≤ N.◌*◌ m (up e) // down e
+gap m (pos k) h t =
+    let some = more (N.◌*◌ m (2 ^ k)) 1 omega t in
+    (//_le_iff _ _ _ 1 omega omega).1 (omega only some)
+gap m (negsuc j) h t =
+    let D = pow_pos (suc j) in
+    let some = more (N.◌*◌ m 1) (2 ^ suc j) D t in
+    let cases : N.◌≤◌ (suc j) 145 ⊎ N.◌≤◌ 146 (suc j) = omega in
+    elim cases [
+      | inl few ↦
+          let n = N.◌*◌ m (2 ^ N.◌-◌ 145 (suc j)) in
+          let same = scaled_up m j 145 few in
+          let one : N.◌*◌ m 1 ≡ m = omega in
+          let same' : N.◌*◌ m 1 // (2 ^ suc j) ≡ n // (2 ^ 145) = ap (λ (z : ℕ). z // (2 ^ suc j)) one ∙ same in
+          let more' = more n (2 ^ 145) omega (subst (λ z. tiny < z) same' t) in
+          subst (λ z. next ≤ z) (sym same') (//_mono _ n (2 ^ 145) (omega only more'))
+      | inr many ↦
+          let large : N.◌≤◌ (2 ^ 146) (2 ^ suc j) = pow_mono many in
+          absurd (omega only (some, large, h))
+    ]
+
+pub above_tiny : (p : Float) → T (fits binary32 p) → IsFinite p → tiny < abs (val p) → next ≤ abs (val p)
+unfolding val
+above_tiny (fin s (suc m) e) f F h =
+    let size = signed_size s _ (QL.//_nonneg (N.◌*◌ (suc m) (up e)) (down e)) in
+    let proper = fits→Proper binary32 s m e f in
+    subst (λ z. next ≤ z) (sym size) (gap (suc m) e proper.1 (subst (λ z. tiny < z) size h))
+above_tiny (fin s zero e) f F h =
+    let size = signed_size s _ (QL.//_nonneg (N.◌*◌ zero (up e)) (down e)) in
+    let some = more (N.◌*◌ zero (up e)) (down e) (down_pos e) (subst (λ z. tiny < z) size h) in
+    absurd (omega only some)
+above_tiny (F.inf _) f F h = absurd F
+above_tiny (F.nan _ _ _) f F h = absurd F
+
+pub below_top : (p : Float) → T (fits binary32 p) → IsFinite p → abs (val p) ≤ nat (2 ^ 128)
+unfolding val
+below_top (fin s (suc m) e) f F =
+    let size = signed_size s _ (QL.//_nonneg (N.◌*◌ (suc m) (up e)) (down e)) in
+    let proper = fits→Proper binary32 s m e f in
+    subst (λ z. z ≤ nat (2 ^ 128)) (sym size)
+      ((//_le_iff _ _ (2 ^ 128) 1 (down_pos e) omega).1 (omega only proper.3))
+below_top (fin s zero e) f F =
+    let size = signed_size s _ (QL.//_nonneg (N.◌*◌ zero (up e)) (down e)) in
+    subst (λ z. z ≤ nat (2 ^ 128)) (sym size)
+      ((//_le_iff _ _ (2 ^ 128) 1 (down_pos e) omega).1 omega)
+below_top (F.inf _) f F = absurd F
+below_top (F.nan _ _ _) f F = absurd F
+
+-- ---- the kernel's operations
+
+abbrev u : ℚ
+u = 1 // (2 ^ 24)
+
+within : (x b : ℚ) → abs x ≤ b → b ≤ largest binary32 → InRange binary32 x
+within x b h l =
+    (lin (h & l & down_side x) (reify atom) unfold follows in tt,
+      lin (h & l & up_side x) (reify atom) unfold follows in tt)
+
+near_abs : (e a b : ℚ) → (a ≤ b + e) × (b ≤ a + e) → Near e a b
+near_abs e a b (h, k) =
+    Ord.abs-≤ ℚ_algebra _ _ (lin h (reify atom) unfold follows in tt)
+      (lin k (reify atom) unfold follows in tt)
+
+pub product : (s v : Float) → IsFinite s → IsFinite v → abs (val s * val v) ≤ reach
+    → IsFinite (F.mul binary32 s v) × Near (1 // (2 ^ 18)) (val (F.mul binary32 s v)) (val s * val v)
+product s v S V h =
+    let w = val s * val v in
+    let (fine, value) = mul_val binary32 s v S V (within w reach h (lin (QL.//_nonneg 1 1) (reify atom) unfold follows in tt)) in
+    let near = fl_error_in_binade binary32 132 w (lin h (reify atom) unfold follows in tt) in
+    (fine, subst (λ z. Near (1 // (2 ^ 18)) z w) (sym value) (near_abs _ _ _
+      (lin near (reify atom) unfold follows in tt, lin near (reify atom) unfold follows in tt)))
+
+flip : (s : Bool) (e a b : ℚ) → Near e a b → Near e (signed s a) (signed s b)
+flip false e a b h = h
+flip true e a b h =
+    Ord.abs-≤ ℚ_algebra _ _ (lin (h & down_side (a - b)) (reify atom) unfold follows in tt)
+      (lin (h & up_side (a - b)) (reify atom) unfold follows in tt)
+
+join : (e f a b c : ℚ) → Near e a b → Near f b c → Near (e + f) a c
+join e f a b c h k =
+    Ord.abs-≤ ℚ_algebra _ _
+      (lin (h & k & up_side (a - b) & up_side (b - c)) (reify atom) unfold follows in tt)
+      (lin (h & k & down_side (a - b) & down_side (b - c)) (reify atom) unfold follows in tt)
+
+size_by : (e a w : ℚ) → Near e a w → abs a ≤ e + abs w
+size_by e a w h =
+    Ord.abs-≤ ℚ_algebra _ _ (lin (h & up_side (a - w) & up_side w) (reify atom) unfold follows in tt)
+      (lin (h & down_side (a - w) & down_side w) (reify atom) unfold follows in tt)
+
+rounded : (s : Bool) (m : ℕ) (e : ℤ) (w : ℚ)
+    → Near (1 // (2 ^ 18)) (val (fin s m e)) w → abs w ≤ reach
+    → let r = F.round binary32 s (closest (N.◌*◌ m (up e)) (down e)) 1 in
+      IsFinite r × Quant (to_signed 7 r) × Near slack (int (to_signed 7 r)) w
+unfolding val
+rounded s m e w a b =
+    let c = N.◌*◌ m (up e) in
+    let n = closest c (down e) in
+    let near : Near slack (signed s (nat n)) w =
+      join _ _ _ _ _ (flip s _ (nat n) (c // down e) (closest_half c (down e) (down_pos e))) a in
+    let below : nat n < nat 128 =
+      lin (size_by _ _ _ near & b & signed_size s (nat n) (QL.//_nonneg n 1)) (reify atom)
+        unfold follows in tt in
+    let n_small : N.◌≤◌ n 127 = NL.le_of_suc-le-suc (N_lt n 128 below) in
+    let is = small_round s n n_small in
+    let (value, range) = cast_whole _ s n is n_small in
+    (is.0, range, subst (λ z. Near slack z w) (sym (value ∙ is.1)) near)
+
+pub nearest : (x : Float) (w : ℚ) → IsFinite x → Near (1 // (2 ^ 18)) (val x) w → abs w ≤ reach
+    → let r = to_whole ties_even binary32 x in
+      IsFinite r × Quant (to_signed 7 r) × Near slack (int (to_signed 7 r)) w
+nearest (fin false m e) w F a b = rounded false m e w a b
+nearest (fin true m e) w F a b = rounded true m e w a b
+nearest (F.inf _) w F _ _ = absurd F
+nearest (F.nan _ _ _) w F _ _ = absurd F
+
+-- ---- the scale
+
+nonzero : (p : ℚ) → 𝟘 < abs p → ¬ (p ≡ 𝟘)
+nonzero p P z = P (subst (λ w. abs w ≤ 𝟘) (sym z) (of_eq (Ord.abs_of_nonneg ℚ_algebra 𝟘 (Ord.≤_refl ℚ_algebra 𝟘))))
+
+-- An a that is q to within a part e, times what q is the quotient by.
+relative : (e a q p c : ℚ) → Near (e * abs q) a q → abs q * abs p ≤ c → 𝟘 ≤ e → Near (e * c) (a * p) (q * p)
+relative e a q p c h k E =
+    let split : a * p - q * p ≡ (a - q) * p = ring (reify atom) unfold alike in tt in
+    ≤_trans _ _ _ (of_eq (ap abs split ∙ size-mul (a - q) p))
+      (lin (h ✕ nonneg p & k ✕ E) (reify atom) unfold follows in tt)
+
+pub record IsScale (s : Float) (p : ℚ) : Type 0 where
+  pub finite : IsFinite s
+  pub near : Near (u * nat 127) (val s * p) (neg (nat 127))
+  pub low : 1 // (2 ^ 123) ≤ abs (val s)
+  pub size : abs (val s) * abs p ≤ reach
+
+pub scale : (m p : Float) → HasVal m (neg (nat 127)) → T (fits binary32 p) → IsFinite p → tiny < abs (val p)
+    → IsScale (F.div binary32 m p) (val p)
+scale m p M f P h =
+    let a = above_tiny p f P h in
+    let t = below_top p f P in
+    let some : 𝟘 < abs (val p) = lin (h & QL.//_nonneg 127 (2 ^ 128)) (reify atom) unfold follows in tt in
+    let q = val m / val p in
+    let back : q * val p ≡ neg (nat 127) =
+      lin (multiple (val m) (QL.mul-inv (val p) (nonzero _ some)) & M.1) (reify atom) unfold follows in tt in
+    let sizes : abs q * abs (val p) ≡ nat 127 =
+      sym (size-mul q (val p)) ∙ ap abs back ∙ signed_size true (nat 127) (QL.//_nonneg 127 1) in
+    let q_top : abs q ≤ largest binary32 =
+      Ord.mul_cancel ℚ_algebra _ _ _ some
+        (lin (sizes & QL.//_nonneg 1 1 ✕ a) (reify atom) unfold follows in tt) in
+    let q_low : 127 // (2 ^ 128) ≤ abs q =
+      Ord.mul_cancel ℚ_algebra _ _ _ some (lin (sizes & t) (reify atom) unfold follows in tt) in
+    let (fine, value) =
+      div_val binary32 m p M.0 P (nonzero _ some) (within q _ q_top (Ord.≤_refl ℚ_algebra _)) in
+    let err = fl_error_normal binary32 q (lin q_low (reify atom) unfold follows in tt) in
+    let s = val (F.div binary32 m p) in
+    let err' : Near (u * abs q) s q =
+      near_abs _ _ _ (lin (value & err) (reify atom) unfold follows in tt, lin (value & err) (reify atom) unfold follows in tt) in
+    let near : Near (u * nat 127) (s * val p) (neg (nat 127)) =
+      subst (λ z. Near (u * nat 127) (s * val p) z) back
+        (relative u s q (val p) (nat 127) err' (of_eq sizes) (QL.//_nonneg 1 _)) in
+    record {
+      finite = fine;
+      near = near;
+      low =
+          lin (size_by (u * abs q) q s (near_abs (u * abs q) q s (lin (value & err) (reify atom) unfold follows in tt, lin (value & err) (reify atom) unfold follows in tt)) & q_low)
+            (reify atom) unfold follows in tt;
+      size = lin (size_by _ _ _ near & size-mul s (val p) & signed_size true (nat 127) (QL.//_nonneg 127 1)) (reify atom)
+          unfold follows in tt;
+    }
+
+pub record IsReciprocal (d : Float) (s : ℚ) : Type 0 where
+  pub finite : IsFinite d
+  pub near : Near (1 // (2 ^ 22)) (val d * s) 𝟙
+  pub near_usual : abs s ≤ nat (2 ^ 126) → Near u (val d * s) 𝟙
+
+pub reciprocal : (o s : Float) → HasVal o 𝟙 → T (fits binary32 s) → IsFinite s → 1 // (2 ^ 123) ≤ abs (val s)
+    → IsReciprocal (F.div binary32 o s) (val s)
+reciprocal o s O f S low =
+    let t = below_top s f S in
+    let some : 𝟘 < abs (val s) = lin low (reify atom) unfold follows in tt in
+    let r = val o / val s in
+    let back : r * val s ≡ 𝟙 =
+      lin (multiple (val o) (QL.mul-inv (val s) (nonzero _ some)) & O.1) (reify atom) unfold follows in tt in
+    let sizes : abs r * abs (val s) ≡ 𝟙 =
+      sym (size-mul r (val s)) ∙ ap abs back ∙ signed_size false 𝟙 (QL.//_nonneg 1 1) in
+    let r_top : abs r ≤ largest binary32 =
+      Ord.mul_cancel ℚ_algebra _ _ _ some (lin (sizes & low) (reify atom) unfold follows in tt) in
+    let (fine, value) =
+      div_val binary32 o s O.0 S (nonzero _ some) (within r _ r_top (Ord.≤_refl ℚ_algebra _)) in
+    let d = val (F.div binary32 o s) in
+    let normal : least_normal binary32 ≤ abs r → Near u (d * val s) 𝟙 = λ n.
+      let err = fl_error_normal binary32 r n in
+      let err' : Near (u * abs r) d r =
+        near_abs _ _ _ (lin (value & err) (reify atom) unfold follows in tt, lin (value & err) (reify atom) unfold follows in tt) in
+      ≤_trans _ _ _ (subst (λ z. Near (u * 𝟙) (d * val s) z) back
+        (relative u d r (val s) 𝟙 err' (of_eq sizes) (QL.//_nonneg 1 _)))
+        (lin (QL.//_nonneg 1 1) (reify atom) unfold follows in tt) in
+    let subnormal : abs r < least_normal binary32 → Near (1 // (2 ^ 22)) (d * val s) 𝟙 = λ n.
+      let err = fl_error_in_binade binary32 0 r (lin n (reify atom) unfold follows in tt) in
+      let err' : Near (1 // (2 ^ 150)) d r =
+        near_abs _ _ _ (lin (value & err) (reify atom) unfold follows in tt, lin (value & err) (reify atom) unfold follows in tt) in
+      let split : d * val s - 𝟙 ≡ (d - r) * val s = lin back (reify atom) unfold follows in tt in
+      ≤_trans _ _ _ (of_eq (ap abs split ∙ size-mul (d - r) (val s)))
+        (lin (err' ✕ nonneg (val s) & t) (reify atom) unfold follows in tt) in
+    record {
+      finite = fine;
+      near = Ord.by_cases ℚ_algebra (least_normal binary32 ≤ abs r)
+          (λ n. ≤_trans _ _ _ (normal n) (lin (QL.//_nonneg 1 1) (reify atom) unfold follows in tt)) subnormal;
+      near_usual = λ k. normal (Ord.mul_cancel ℚ_algebra _ _ _ some
+          (lin (sizes & k) (reify atom) unfold follows in tt));
+    }
